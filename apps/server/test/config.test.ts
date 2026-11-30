@@ -4,9 +4,9 @@ import { ConfigError, loadConfig } from "../src/config.js";
 const base = { APP_USERNAME: "cecil", APP_PASSWORD: "pw", SESSION_SECRET: "0123456789abcdef0123" };
 
 describe("loadConfig", () => {
-  it("defaults to a real (production) copy with no test data, data in ./data", () => {
+  it("defaults to a real (production) copy, data in ./data", () => {
     const config = loadConfig(base);
-    expect(config).toMatchObject({ env: "production", loadFixtures: false, port: 3000, host: "0.0.0.0", fixturesDir: null, logLevel: "info",
+    expect(config).toMatchObject({ env: "production", port: 3000, host: "0.0.0.0", logLevel: "info",
       username: "cecil", password: "pw", secureCookies: false, draftModel: "claude-opus-5-5", trainingExamples: 3, claudeConfigured: false });
     expect(config.dataDir).toMatch(/[/\\]data$/);
   });
@@ -27,14 +27,8 @@ describe("loadConfig", () => {
     expect(loadConfig({ ...base, ANTHROPIC_API_KEY: "sk-test", SECURE_COOKIES: "1" })).toMatchObject({ claudeConfigured: true, secureCookies: true });
   });
 
-  it("reads a development copy that loads test data", () => {
-    const config = loadConfig({ ...base, APP_ENV: "development", LOAD_FIXTURES: "1", FIXTURES_DIR: "/fixtures", PORT: "3100" });
-    expect(config).toMatchObject({ env: "development", loadFixtures: true, fixturesDir: "/fixtures", port: 3100 });
-  });
-
-  it("refuses to load test data into a real copy", () => {
-    expect(() => loadConfig({ ...base, LOAD_FIXTURES: "1", FIXTURES_DIR: "/fixtures" })).toThrow(/only be loaded in a development copy/);
-    expect(() => loadConfig({ ...base, APP_ENV: "development", LOAD_FIXTURES: "1" })).toThrow(/FIXTURES_DIR/);
+  it("reads a development copy and the port", () => {
+    expect(loadConfig({ ...base, APP_ENV: "development", PORT: "3100" })).toMatchObject({ env: "development", port: 3100 });
   });
 
   it("rejects values it doesn't know, in words", () => {

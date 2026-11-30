@@ -3,7 +3,8 @@
  * .env.example and docs/deploy-render.md.
  *
  * On start it opens the database in DATA_DIR, applies any new migrations,
- * loads test data into an empty development copy when asked, then listens.
+ * then listens. (Test data: v1's "Show testing tools" makes a full test
+ * report with photos in one tap.)
  */
 import { buildApp } from "./app.js";
 import { ConfigError, loadConfig } from "./config.js";

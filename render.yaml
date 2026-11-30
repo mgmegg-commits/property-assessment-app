@@ -1,0 +1,36 @@
+# Render Blueprint: one web service with a persistent disk.
+# Set up once with "New > Blueprint" in Render; see docs/deploy-render.md.
+#
+# Everything the app keeps (the SQLite database and every photo and PDF) is
+# on the disk at /var/data. Only what's on the disk survives a deploy or a
+# restart, so DATA_DIR must stay /var/data.
+services:
+  - type: web
+    name: cecils-report-builder
+    runtime: node
+    plan: starter
+    # Ohio: the closest Render region to Birmingham, Alabama. Set once; can't be changed later.
+    region: ohio
+    # Node 22, from .nvmrc. Dev tools (TypeScript) are needed to build.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /var/data
+      # Render serves the app over HTTPS only, so the sign-in cookie is marked Secure.
+      - key: SECURE_COOKIES
+        value: "1"
+      # Set these four in Render's dashboard (Environment). They're never in this file or the repo.
+      - key: APP_USERNAME
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false

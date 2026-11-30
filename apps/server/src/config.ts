@@ -15,11 +15,8 @@ export type AppEnv = "production" | "development";
 export interface Config {
   port: number;
   host: string;
-  /** "development" is a test copy that may load test data; "production" is a real copy. */
+  /** "development" is a test copy on someone's computer; "production" is a real copy. Only shown in the log. */
   env: AppEnv;
-  /** Import the test backup in `fixturesDir` the first time the database is empty. */
-  loadFixtures: boolean;
-  fixturesDir: string | null;
   /** v1's front end, built from a pinned commit (apps/v1-web). */
   v1Web: string;
   logLevel: LogLevel;
@@ -47,8 +44,6 @@ const Env = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   HOST: z.string().min(1).default("0.0.0.0"),
   APP_ENV: z.enum(["production", "development"], { error: "APP_ENV must be production or development." }).default("production"),
-  LOAD_FIXTURES: z.enum(["0", "1"], { error: "LOAD_FIXTURES must be 0 or 1." }).default("0"),
-  FIXTURES_DIR: z.string().min(1).optional(),
   V1_WEB: z.string().min(1).optional(),
   LOG_LEVEL: z.enum(LOG_LEVELS, { error: `LOG_LEVEL must be one of ${LOG_LEVELS.join(", ")}.` }).default("info"),
   APP_USERNAME: required("APP_USERNAME", "the username to sign in with"),
@@ -69,15 +64,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = Env.safeParse(env);
   if (!parsed.success) throw new ConfigError(parsed.error.issues.map((issue) => issue.message).join(" "));
   const e = parsed.data;
-  const loadFixtures = e.LOAD_FIXTURES === "1";
-  if (loadFixtures && e.APP_ENV !== "development") throw new ConfigError("Test data can only be loaded in a development copy (APP_ENV=development).");
-  if (loadFixtures && !e.FIXTURES_DIR) throw new ConfigError("Set FIXTURES_DIR to the folder of test data to load.");
   return {
     port: e.PORT,
     host: e.HOST,
     env: e.APP_ENV,
-    loadFixtures,
-    fixturesDir: e.FIXTURES_DIR ?? null,
     v1Web: e.V1_WEB ?? DEFAULT_V1_WEB,
     logLevel: e.LOG_LEVEL,
     username: e.APP_USERNAME,
