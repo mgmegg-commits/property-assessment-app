@@ -4,7 +4,7 @@
  * lists it, at iPhone, iPad and desktop sizes.
  */
 import { expect, test } from "@playwright/test";
-import { blockCdns, issueReport, signIn, unique, watchForErrors } from "./helpers.js";
+import { blockCdns, issueReport, signIn, unique, watchForErrors, widthOverflow } from "./helpers.js";
 
 test.beforeEach(async ({ context }) => {
   await blockCdns(context);
@@ -71,6 +71,7 @@ test("PDFs & backup: make the PDF of a revision whose PDF wasn't saved, then dow
   const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
   expect(file.suggestedFilename()).toMatch(/ Rev 0\.pdf$/);
   // Every screen works at iPhone width.
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  const width = await widthOverflow(page);
+  expect(width.overflow, width.culprits.join("\n")).toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
 });

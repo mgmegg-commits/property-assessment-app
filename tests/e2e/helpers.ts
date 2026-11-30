@@ -62,3 +62,17 @@ export function watchForErrors(page: Page): string[] {
   page.on("pageerror", (e) => errors.push(e.message));
   return errors;
 }
+
+/**
+ * How far the page is wider than the window (0 when it fits), and the
+ * elements that stick out, so a failure says what to fix.
+ */
+export async function widthOverflow(page: Page): Promise<{ overflow: number; culprits: string[] }> {
+  return page.evaluate(() => {
+    const culprits = [...document.querySelectorAll("body *")]
+      .filter((e) => e.getBoundingClientRect().right > window.innerWidth + 0.5)
+      .slice(0, 8)
+      .map((e) => `<${e.tagName.toLowerCase()} class="${e.getAttribute("class") ?? ""}" data-act="${e.getAttribute("data-act") ?? ""}"> right=${Math.round(e.getBoundingClientRect().right)} text="${(e.textContent ?? "").trim().slice(0, 30)}"`);
+    return { overflow: document.documentElement.scrollWidth - window.innerWidth, culprits };
+  });
+}

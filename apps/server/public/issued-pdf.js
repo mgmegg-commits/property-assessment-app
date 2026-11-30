@@ -34,7 +34,7 @@
     await loadV1Pdf();
     const { blob, pages } = await window.crbV1Pdf.build(issued.doc, issued.settings, onProgress);
     onProgress(98, "Saving the PDF…");
-    const saved = await fetch(`${base}/pdf`, { method: "POST", headers: { "content-type": "application/pdf", "x-pdf-pages": String(pages) }, body: blob });
+    const saved = await fetch(`${base}/pdf`, { method: "POST", headers: { "content-type": "application/pdf", "x-pdf-pages": String(pages) }, body: await blob.arrayBuffer() });
     // 409: another device saved it first, which is just as good.
     if (!saved.ok && saved.status !== 409) throw await readError(saved);
     onProgress(100, "Saved");

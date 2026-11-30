@@ -2,7 +2,7 @@
 
 This puts the app on the internet at its own private address, so Cecil can use it from his iPhone, iPad and desktop. It takes about 20 minutes the first time. You don't need to know any code.
 
-**What you get:** one web service on Render's Starter plan, with a 1 GB disk that keeps the database, every photo and every issued PDF. Render takes care of HTTPS (the padlock) for you.
+**What you get:** one web service on Render's Starter plan, with a 10 GB disk that keeps the database, every photo and every issued PDF. Render takes care of HTTPS (the padlock) for you.
 
 **What it costs:** Render shows the monthly price before you confirm: the Starter plan plus a small charge per GB of disk. Render needs a payment card on file.
 
@@ -33,7 +33,7 @@ The repository has a file called `render.yaml` that describes everything: the we
 1. In Render, click **New** (top right), then **Blueprint**.
 2. Choose the **property-assessment-app** repository. If you're asked for a branch, choose **main**.
 3. Give the Blueprint a name, e.g. `Cecil's Report Builder`.
-4. Render shows what it will create: a web service called **cecils-report-builder** (Starter plan, Ohio) with a disk called **data** (1 GB, at `/var/data`).
+4. Render shows what it will create: a web service called **cecils-report-builder** (Starter plan, Ohio) with a disk called **data** (10 GB, at `/var/data`).
 5. Render asks for the four settings above. Paste each one.
    - If you don't have the Anthropic key yet and Render won't accept an empty box, add it later instead (step 6).
 6. Click **Deploy Blueprint** (Render may call it **Apply**).
@@ -73,7 +73,7 @@ You can delete the test report afterwards: open it, go to its **Details** tab, a
 - **Render's disk snapshots.** Render snapshots the disk every day. To see them, or to go back to one: the service → **Disks** → **Snapshots**.
 - **A backup file you keep.** In the app: **PDFs & backup** → **Download a full backup**. It's one `.tar` file with every report, photo and PDF. Do this once a month and keep it somewhere other than Render (an external drive, or a cloud folder you trust). The same page's **Import** loads it into a new copy if ever needed.
 
-**Disk space.** Photos take most of the space, about 0.5–1 GB per visit with full-size photos, so **1 GB fills up quickly**. Check the disk on the service's **Disks** page. To make it bigger: **Disks** → change the size → **Save**. A disk can grow but never shrink. If the disk fills up, saving photos fails, so grow it before it's full.
+**Disk space.** Photos take most of the space, about 0.5–1 GB per visit with full-size photos, so **10 GB holds roughly 10 to 20 visits**. Check the disk on the service's **Disks** page. To make it bigger: **Disks** → change the size → **Save**. A disk can grow but never shrink. If the disk fills up, saving photos fails, so grow it before it's full.
 
 ## 6. Change a setting later
 

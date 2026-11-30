@@ -3,7 +3,7 @@
  * desktop sizes: make one, edit its Details, find it in the list.
  */
 import { expect, test } from "@playwright/test";
-import { blockCdns, signIn, unique, watchForErrors } from "./helpers.js";
+import { blockCdns, signIn, unique, watchForErrors, widthOverflow } from "./helpers.js";
 
 test.beforeEach(async ({ context }) => blockCdns(context));
 
@@ -30,8 +30,8 @@ test("make an assessment, edit its details, and find it in the list", async ({ p
   const card = page.locator(`[data-act="openAssessment"][data-id="${id}"]`);
   await expect(card).toContainText(name);
   // Every screen works at iPhone width: nothing wider than the window.
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
+  const width = await widthOverflow(page);
+  expect(width.overflow, width.culprits.join("\n")).toBeLessThanOrEqual(1);
   await card.click();
   await expect(page).toHaveURL(new RegExp(`#a-${id}-`));
   expect(errors).toEqual([]);

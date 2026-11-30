@@ -4,7 +4,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { blockCdns, signIn, watchForErrors } from "./helpers.js";
+import { blockCdns, signIn, watchForErrors, widthOverflow } from "./helpers.js";
 
 test.beforeEach(async ({ context }) => blockCdns(context));
 
@@ -29,7 +29,8 @@ test("import v1's backup file, open an imported report, and download a full back
   await expect(page.locator(".item", { hasText: "Juniper Flats" }).first()).toContainText("Rev 1");
 
   // Every screen works at iPhone width.
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  const width = await widthOverflow(page);
+  expect(width.overflow, width.culprits.join("\n")).toBeLessThanOrEqual(1);
 
   const [download] = await Promise.all([page.waitForEvent("download"), page.click("#downloadBackup")]);
   expect(download.suggestedFilename()).toMatch(/^Report Builder backup \d{4}-\d{2}-\d{2}\.tar$/);

@@ -25,7 +25,7 @@ The core, on Express and SQLite, deployable to Render. The action tracker (follo
 
 ## Put it on Render
 
-Follow [`docs/deploy-render.md`](docs/deploy-render.md). In short: Render → New → Blueprint → this repository; paste `APP_USERNAME`, `APP_PASSWORD`, `SESSION_SECRET` and `ANTHROPIC_API_KEY`; deploy. `render.yaml` sets up the rest (Starter plan, a 1 GB disk at `/var/data`, health check `/health`).
+Follow [`docs/deploy-render.md`](docs/deploy-render.md). In short: Render → New → Blueprint → this repository; paste `APP_USERNAME`, `APP_PASSWORD`, `SESSION_SECRET` and `ANTHROPIC_API_KEY`; deploy. `render.yaml` sets up the rest (Starter plan, a 10 GB disk at `/var/data`, health check `/health`).
 
 ## Try it on a Mac
 

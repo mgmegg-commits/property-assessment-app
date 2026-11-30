@@ -1,6 +1,6 @@
 /**
  * render.yaml (the Render Blueprint) says what the deploy guide says: one
- * Starter web service, a 1 GB disk at /var/data holding DATA_DIR, the health
+ * Starter web service, a 10 GB disk at /var/data holding DATA_DIR, the health
  * check at /health, and the secrets set in Render's dashboard, never here.
  */
 import { readFileSync } from "node:fs";
@@ -26,8 +26,8 @@ describe("render.yaml", () => {
     expect(pkg.scripts.build).toContain("apps/server");
   });
 
-  it("has a 1 GB persistent disk at /var/data, and the app keeps everything there", () => {
-    expect(blueprint).toMatch(/disk:\n\s+name: data\n\s+mountPath: \/var\/data\n\s+sizeGB: 1\n/);
+  it("has a 10 GB persistent disk at /var/data, and the app keeps everything there", () => {
+    expect(blueprint).toMatch(/disk:\n\s+name: data\n\s+mountPath: \/var\/data\n\s+sizeGB: 10\n/);
     expect(envVar("DATA_DIR")).toBe("value: /var/data");
   });
 
