@@ -8,12 +8,26 @@ export const PASSWORD = "e2e-password";
 /* eslint-disable @typescript-eslint/no-explicit-any -- fixture reports are plain JSON */
 const fixture = (name: string): any => JSON.parse(readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8"));
 
-/** v1 loads libraries and fonts from CDNs; answer them locally so tests don't need the internet. */
+/** The PDF libraries v1 loads from cdnjs (v1 src/js/config.js), answered from the same versions in node_modules. */
+const LOCAL_LIBRARIES: Record<string, string> = {
+  "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js": "../../node_modules/jspdf/dist/jspdf.umd.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js": "../../node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.min.js",
+};
+
+/**
+ * v1 loads libraries and fonts from CDNs; answer them locally so tests don't
+ * need the internet: v1's PDF libraries from node_modules, anything else empty.
+ */
 export async function blockCdns(context: BrowserContext): Promise<void> {
   // Answer with an empty file of the right type: WebKit logs an error for a stylesheet that isn't CSS.
   const types: Record<string, string> = { stylesheet: "text/css", script: "text/javascript", font: "font/woff2" };
   await context.route(/^https:\/\/(cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com)\//,
     (route) => route.fulfill({ status: 200, body: "", contentType: types[route.request().resourceType()] ?? "text/plain" }));
+  // Registered last, so these answer first (Playwright tries the newest route first).
+  for (const [url, file] of Object.entries(LOCAL_LIBRARIES)) {
+    const body = readFileSync(new URL(file, import.meta.url));
+    await context.route(url, (route) => route.fulfill({ status: 200, body, contentType: "text/javascript" }));
+  }
 }
 
 /** A name no other test (or browser) in this run uses. */
@@ -30,9 +44,9 @@ export function v1Report(propertyName: string): any {
   return { ...fixture("v1/documents/assessment-schema-6.json"), id, propertyName, status: "draft", revision: 0, history: [] };
 }
 
-/** Saves a report as issued (as v1's page does when Cecil taps Issue) and returns its id. */
+/** Saves a report as issued (as v1's page does when Cecil taps Issue) and returns its id. Its photos are left out (the fixture's photo files aren't on the server). */
 export async function issueReport(request: APIRequestContext, propertyName: string): Promise<string> {
-  const report = v1Report(propertyName);
+  const report = { ...v1Report(propertyName), photos: [], coverPhoto: null };
   const issued = { ...report, status: "issued", issuedAt: Date.now(), history: [{ rev: 0, at: Date.now() }] };
   const response = await request.put(`/api/assessments/${report.id}`, { data: issued });
   if (!response.ok()) throw new Error(`Couldn't issue: ${response.status()} ${await response.text()}`);

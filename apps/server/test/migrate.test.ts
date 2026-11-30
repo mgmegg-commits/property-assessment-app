@@ -103,4 +103,21 @@ describe("the app's own migrations, with data in the database", () => {
     expect(db.prepare("SELECT count(*) AS n FROM file").get()).toEqual({ n: 1 });
     db.close();
   });
+
+  it("0002 issued reports: reports saved before it stay as they were; a frozen copy never changes", () => {
+    const db = openDatabase(":memory:");
+    upTo(db, 1);
+    const at = new Date().toISOString();
+    db.prepare("INSERT INTO report (id, doc, created_at, updated_at) VALUES ('r1', '{\"id\":\"r1\",\"status\":\"issued\"}', ?, ?)").run(at, at);
+    upTo(db, 2);
+    expect(db.prepare("SELECT doc FROM report WHERE id = 'r1'").get()).toEqual({ doc: "{\"id\":\"r1\",\"status\":\"issued\"}" });
+    expect(db.prepare("SELECT count(*) AS n FROM issued_report").get()).toEqual({ n: 0 });
+    db.prepare("INSERT INTO issued_report (report_id, revision, issued_at, doc, settings, created_at) VALUES ('r1', 0, ?, '{}', '{}', ?)").run(at, at);
+    expect(() => db.prepare("INSERT INTO issued_report (report_id, revision, issued_at, doc, settings, created_at) VALUES ('nope', 0, ?, '{}', '{}', ?)").run(at, at)).toThrow();
+    expect(() => db.prepare("UPDATE issued_report SET doc = '[]'").run()).toThrow(/never changes/);
+    db.prepare("INSERT INTO file (id, content_type, bytes, sha256, created_at) VALUES ('pdf1', 'application/pdf', 3, 'x', ?)").run(at);
+    db.prepare("UPDATE issued_report SET pdf_file_id = 'pdf1', pdf_pages = 3, pdf_at = ?").run(at);
+    expect(() => db.prepare("UPDATE issued_report SET pdf_file_id = NULL").run()).toThrow(/never changes/);
+    db.close();
+  });
 });

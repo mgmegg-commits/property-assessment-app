@@ -1,0 +1,53 @@
+/* The app's own pages, in v1's colors and type (v1 src/styles.css). Every screen works at iPhone width. */
+:root{
+  --paper:#F3F5F6; --surface:#FFFFFF; --sunk:#E9EDF0; --ink:#17212B; --muted:#586674; --line:#D6DDE3;
+  --accent:#1F4B6E; --accent-ink:#FFFFFF; --accent-soft:#E1EAF2;
+  --good:#2D7A4C; --fair:#A1650C; --poor:#B2392D; --good-soft:#E2F1E8; --poor-soft:#F7E1DE; --sel:#2F7DD1;
+  --f-display:"Archivo","Arial Narrow",Arial,sans-serif;
+  --f-body:"IBM Plex Sans",-apple-system,"Segoe UI",Roboto,sans-serif;
+  --r:6px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#0E141A; --surface:#161F27; --sunk:#1C2731; --ink:#E4EBF0; --muted:#97A5B2; --line:#2A3846;
+  --accent:#86B6DE; --accent-ink:#0C1824; --accent-soft:#1B3245;
+  --good:#5DC08A; --fair:#E3A64A; --poor:#F17C6E; --good-soft:#173326; --poor-soft:#3D1D19; --sel:#6AAEF5; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#0E141A; --surface:#161F27; --sunk:#1C2731; --ink:#E4EBF0; --muted:#97A5B2; --line:#2A3846;
+  --accent:#86B6DE; --accent-ink:#0C1824; --accent-soft:#1B3245;
+  --good:#5DC08A; --fair:#E3A64A; --poor:#F17C6E; --good-soft:#173326; --poor-soft:#3D1D19; --sel:#6AAEF5; color-scheme:dark}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.45}
+h1,h2{font-family:var(--f-display);font-stretch:85%;margin:0;letter-spacing:-.005em}
+h1{font-size:1.5rem;font-weight:750}
+h2{font-size:1.2rem;font-weight:700}
+.title{margin-top:20px}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+.wrap{max-width:880px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-left,0px)) 48px max(16px,env(safe-area-inset-right,0px))}
+.top{position:sticky;top:0;z-index:10;background:var(--surface);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px)}
+.top .bar{display:flex;align-items:center;gap:10px;min-height:60px;padding-bottom:0}
+.brand{display:flex;align-items:center;gap:8px;font-family:var(--f-display);font-weight:750;color:var(--ink);text-decoration:none;min-width:0}
+.mark{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-size:.8rem;flex:none}
+.spacer{flex:1}
+.muted{color:var(--muted)}
+.small{font-size:.86rem}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;margin-top:16px}
+.panel>h2{margin-bottom:6px}
+.panel>p{margin:6px 0 12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:8px 14px;cursor:pointer;font:inherit;font-weight:500;color:var(--ink);text-decoration:none;white-space:nowrap}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.item{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;border:1px solid var(--line);border-radius:8px;padding:12px}
+.item .what{flex:1 1 220px;min-width:0}
+.item .what strong{display:block;overflow-wrap:anywhere}
+.status{border-radius:8px;padding:10px 12px;margin-top:12px}
+.status.ok{background:var(--good-soft);color:var(--good)}
+.status.error{background:var(--poor-soft);color:var(--poor)}
+.status:empty{display:none}
+.file{display:block;width:100%;min-height:44px;padding:10px;border:1px dashed var(--line);border-radius:8px;background:var(--paper)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+@media (max-width:480px){.item .btn{flex:1 1 100%}}

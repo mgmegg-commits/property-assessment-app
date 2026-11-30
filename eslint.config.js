@@ -15,7 +15,7 @@ export default tseslint.config(
   },
   {
     // Scripts the browser runs on v1's page and the app's own pages.
-    files: ["apps/server/public/**/*.js"],
+    files: ["apps/server/public/**/*.js", "scripts/v1-pdf-entry.js"],
     languageOptions: { globals: { ...globals.browser } },
   },
 );

@@ -5,7 +5,9 @@
  *   GET /                 v1's front end (apps/v1-web), served unchanged, plus one script tag
  *   GET /app/…            public: the app's own scripts and styles (no data in them)
  *   /api/session, /api/login, /api/logout   public: sign-in
- *   /api/…                v1's API (v1api.ts): reports, settings, documents, drafting
+ *   /api/…, /files/…      v1's API (v1api.ts): reports, settings, documents, photos, drafting
+ *   /api/issued/…         issued reports: frozen copies and their PDFs (issue.ts)
+ *   GET /backup           the "PDFs & backup" page
  *
  * Everything else needs the sign-in cookie.
  */
@@ -17,12 +19,16 @@ import type { Db } from "./db.js";
 import { silentLog, type Log } from "./log.js";
 import { DraftingService } from "./drafting.js";
 import { HttpError } from "./http.js";
-import { securityHeaders } from "./security.js";
+import { IssuedReports, checkNotFrozen, issuedApi } from "./issue.js";
+import { CONTENT_SECURITY_POLICY, securityHeaders } from "./security.js";
 import { Storage } from "./storage.js";
 import { v1Api } from "./v1api.js";
 import type { V1Page } from "./v1page.js";
 
 export const PUBLIC_DIR = new URL("../public/", import.meta.url).pathname;
+
+/** The app's own pages: the strict policy, plus v1's PDF libraries (jsPDF), which v1's PDF code loads from cdnjs. */
+export const PAGE_CSP = CONTENT_SECURITY_POLICY.replace("script-src 'self'", "script-src 'self' https://cdnjs.cloudflare.com");
 
 export type AppConfig = Pick<Config, "env" | "username" | "password" | "sessionSecret" | "secureCookies" | "dataDir" | "draftModel" | "trainingExamples" | "claudeConfigured">;
 
@@ -72,6 +78,9 @@ export function buildApp({ config, db, version, v1Page = null, claude = null, lo
     };
     app.get(["/", "/index.html"], sendV1);
     app.get("/api/v1-version", (_request, response) => { response.json(v1Page.version); });
+    app.get("/app/v1-pdf.js", (_request, response) => {
+      response.setHeader("cache-control", "no-cache").type("text/javascript").send(v1Page.pdfScript);
+    });
   }
 
   // The app's own scripts and styles, and v1's PDF code (built from the same pinned commit).
@@ -97,7 +106,15 @@ export function buildApp({ config, db, version, v1Page = null, claude = null, lo
     response.status(401).json({ error: "Sign in first." });
   });
 
-  app.use(v1Api({ storage, drafting }));
+  const issued = new IssuedReports(db, storage);
+  app.use(v1Api({ storage, drafting, onReportSaving: [checkNotFrozen], onReportSaved: (doc) => issued.recordIfIssued(doc) }));
+  app.use(issuedApi(issued, storage));
+
+  // The app's own page: issued reports' PDFs (and, later, backup). It loads its data from the API.
+  app.get("/backup", (_request, response) => {
+    response.setHeader("content-security-policy", PAGE_CSP).setHeader("cache-control", "no-cache");
+    response.sendFile("backup.html", { root: PUBLIC_DIR });
+  });
 
   app.use((_request, response) => { response.status(404).json({ error: "Not found." }); });
 

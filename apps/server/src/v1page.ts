@@ -25,6 +25,8 @@ export interface V1Version {
   file: string;
   sha256: string;
   bytes: number;
+  /** v1-pdf.js: v1's PDF code on its own, from the same commit (scripts/v1-pdf-entry.js). */
+  pdf: { file: string; sha256: string; bytes: number };
 }
 
 /** The script tag added to v1's page (see above). */
@@ -35,6 +37,8 @@ export interface V1Page {
   html: Buffer;
   /** The built file, byte for byte. */
   original: Buffer;
+  /** v1's PDF code (v1-pdf.js), served at /app/v1-pdf.js. */
+  pdfScript: Buffer;
   version: V1Version;
   contentSecurityPolicy: string;
 }
@@ -74,9 +78,13 @@ export function loadV1Page(dir: string): V1Page {
   if (actual !== version.sha256) {
     throw new Error(`apps/v1-web/index.html doesn't match its VERSION.json (sha256 ${actual}, expected ${version.sha256}). Rebuild it with scripts/refresh-v1.sh.`);
   }
+  const pdfScript = readFileSync(path.join(dir, version.pdf?.file ?? "v1-pdf.js"));
+  if (!version.pdf || sha256(pdfScript, "hex") !== version.pdf.sha256) {
+    throw new Error(`apps/v1-web/${version.pdf?.file ?? "v1-pdf.js"} doesn't match its VERSION.json. Rebuild it with scripts/refresh-v1.sh.`);
+  }
   const text = original.toString("utf8");
   const end = text.lastIndexOf("</body>");
   if (end < 0) throw new Error("apps/v1-web/index.html has no </body>.");
   const html = Buffer.from(`${text.slice(0, end)}${EXTRAS_TAG}\n${text.slice(end)}`, "utf8");
-  return { html, original, version, contentSecurityPolicy: v1ContentSecurityPolicy(text) };
+  return { html, original, pdfScript, version, contentSecurityPolicy: v1ContentSecurityPolicy(text) };
 }
