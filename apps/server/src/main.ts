@@ -27,6 +27,8 @@ async function main(): Promise<void> {
 
   const app = buildApp({ config, db, version, v1Page, log });
   const server = app.listen(config.port, config.host, () => log.info(`Listening on ${config.host}:${config.port}`));
+  // A large backup can take a while to download or import; Node's default would cut it off after 5 minutes.
+  server.requestTimeout = 2 * 60 * 60 * 1000;
 
   let stopping = false;
   const stop = (signal: string) => {

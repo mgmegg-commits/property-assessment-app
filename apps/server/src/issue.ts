@@ -138,9 +138,9 @@ export class IssuedReports {
   }
 
   /** Adds the PDF to an issued revision, once. */
-  setPdf(reportId: string, revision: number, fileId: string, pages: number | null): boolean {
+  setPdf(reportId: string, revision: number, fileId: string, pages: number | null, at: string = now()): boolean {
     const result = this.db.prepare("UPDATE issued_report SET pdf_file_id = ?, pdf_pages = ?, pdf_at = ? WHERE report_id = ? AND revision = ? AND pdf_file_id IS NULL")
-      .run(fileId, pages, now(), assertId(reportId), revision);
+      .run(fileId, pages, at, assertId(reportId), revision);
     return result.changes === 1;
   }
 }

@@ -47,7 +47,8 @@ a{color:var(--accent)}
 .status{border-radius:8px;padding:10px 12px;margin-top:12px}
 .status.ok{background:var(--good-soft);color:var(--good)}
 .status.error{background:var(--poor-soft);color:var(--poor)}
+.status.note{background:var(--accent-soft);color:var(--ink)}
 .status:empty{display:none}
-.file{display:block;width:100%;min-height:44px;padding:10px;border:1px dashed var(--line);border-radius:8px;background:var(--paper)}
+.file{display:block;flex:1 1 240px;min-width:0;min-height:44px;padding:10px;border:1px dashed var(--line);border-radius:8px;background:var(--paper)}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 @media (max-width:480px){.item .btn{flex:1 1 100%}}

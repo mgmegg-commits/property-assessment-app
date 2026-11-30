@@ -7,12 +7,14 @@
  *   /api/session, /api/login, /api/logout   public: sign-in
  *   /api/…, /files/…      v1's API (v1api.ts): reports, settings, documents, photos, drafting
  *   /api/issued/…         issued reports: frozen copies and their PDFs (issue.ts)
+ *   /api/backup, /api/import   a full backup (.tar), and importing v1's or v2's (backup.ts)
  *   GET /backup           the "PDFs & backup" page
  *
  * Everything else needs the sign-in cookie.
  */
 import express, { type ErrorRequestHandler, type Express, type Request, type Response } from "express";
 import { createAuth } from "./auth.js";
+import { backupApi } from "./backup.js";
 import type { ClaudeClient } from "./claude.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
@@ -109,8 +111,9 @@ export function buildApp({ config, db, version, v1Page = null, claude = null, lo
   const issued = new IssuedReports(db, storage);
   app.use(v1Api({ storage, drafting, onReportSaving: [checkNotFrozen], onReportSaved: (doc) => issued.recordIfIssued(doc) }));
   app.use(issuedApi(issued, storage));
+  app.use(backupApi(storage, issued, version));
 
-  // The app's own page: issued reports' PDFs (and, later, backup). It loads its data from the API.
+  // The app's own page: issued reports' PDFs, backup and import. It loads its data from the API.
   app.get("/backup", (_request, response) => {
     response.setHeader("content-security-policy", PAGE_CSP).setHeader("cache-control", "no-cache");
     response.sendFile("backup.html", { root: PUBLIC_DIR });
