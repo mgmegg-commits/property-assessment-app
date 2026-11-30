@@ -127,6 +127,7 @@ describe("v1's page", () => {
     const response = await app.anonymous("GET", "/app/v1-extras.js");
     expect(response.status).toBe(200);
     expect(response.text).toContain("crbUsername");
+    expect(response.text).toContain("crbPhoneFit");
   });
 });
 

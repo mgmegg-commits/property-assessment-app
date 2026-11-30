@@ -24,7 +24,10 @@ test("sign in with the username and password; the username is remembered on this
   // v1 redraws its sign-in screen to show the message; the username is still there.
   await expect(page.locator("#crbUsername")).toHaveValue("Cecil");
   await page.fill("#loginPassword", PASSWORD);
+  // v1 reloads the page itself once signed in; wait for that reload to finish before reloading again.
+  const reloaded = page.waitForEvent("load");
   await page.click('#loginForm button[type="submit"]');
+  await reloaded;
   await expect(page.locator("#loginForm")).toHaveCount(0);
   expect((await (await page.request.get("/api/session")).json()).authenticated).toBe(true);
 

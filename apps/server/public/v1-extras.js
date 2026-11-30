@@ -7,6 +7,9 @@
  *   device, and sent with v1's sign-in request.
  *   Home page: a "PDFs & backup" button beside "Upload a walk-through" (v1's
  *   top bar is already full at iPhone width).
+ *   Phones: v1's top bar (brand, Branding & settings, Sign out) can be a few
+ *   pixels wider than an iPhone; under 480 px its gaps tighten and it may
+ *   wrap to a second line, so nothing runs off the screen.
  *   Issuing: when a save issues a revision, the server answers { issued },
  *   and this makes the PDF with v1's own PDF code and saves it with the
  *   issued report (issued-pdf.js), showing its progress at the bottom.
@@ -30,6 +33,13 @@
     password.closest("label").before(label);
     if (!username) input.focus();
   }
+
+  /* ---------- Phones: v1's top bar fits the screen ---------- */
+  const phoneStyle = document.createElement("style");
+  phoneStyle.id = "crbPhoneFit";
+  // "html body" outranks v1's own rules, which come later in the page.
+  phoneStyle.textContent = "@media (max-width:480px){html body .top .bar{gap:6px;flex-wrap:wrap;row-gap:2px}html body .top .bar .btn.ghost{padding-left:8px;padding-right:8px}}";
+  document.head.append(phoneStyle);
 
   /* ---------- Home page: the PDFs & backup button ---------- */
   function addBackupButton() {
