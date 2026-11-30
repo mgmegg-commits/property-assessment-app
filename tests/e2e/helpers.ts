@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import type { APIRequestContext, BrowserContext, Page, TestInfo } from "@playwright/test";
 
+export const USERNAME = "cecil";
 export const PASSWORD = "e2e-password";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- fixture reports are plain JSON */
@@ -19,7 +20,7 @@ export async function blockCdns(context: BrowserContext): Promise<void> {
 export const unique = (testInfo: TestInfo, base: string): string => `${base} ${testInfo.project.name} ${testInfo.workerIndex}-${Date.now().toString(36)}`;
 
 export async function signIn(request: APIRequestContext): Promise<void> {
-  const response = await request.post("/api/login", { data: { password: PASSWORD } });
+  const response = await request.post("/api/login", { data: { username: USERNAME, password: PASSWORD } });
   if (!response.ok()) throw new Error(`Couldn't sign in: ${response.status()}`);
 }
 
@@ -36,20 +37,6 @@ export async function issueReport(request: APIRequestContext, propertyName: stri
   const response = await request.put(`/api/assessments/${report.id}`, { data: issued });
   if (!response.ok()) throw new Error(`Couldn't issue: ${response.status()} ${await response.text()}`);
   return report.id;
-}
-
-export async function makeLink(request: APIRequestContext, property: string, personName: string): Promise<{ id: string; url: string }> {
-  const response = await request.post("/api/follow-up/links", { data: { property, personName, role: "Maintenance lead", by: "Jordan Lee" } });
-  if (!response.ok()) throw new Error(`Couldn't make a link: ${response.status()} ${await response.text()}`);
-  return response.json();
-}
-
-/** The path part of a link (the copy's public address may differ in tests). */
-export const linkPath = (url: string): string => new URL(url).pathname;
-
-export async function items(request: APIRequestContext, property: string): Promise<any[]> {
-  const page = await (await request.get("/api/follow-up")).json();
-  return page.items.filter((i: any) => i.property === property);
 }
 
 /** Console errors and page crashes, ignoring the fixture's missing photo files and the 401 before signing in. */

@@ -8,9 +8,10 @@
  * Fonts, so its content security policy allows exactly those: the inline
  * script by hash, inline styles, and those hosts.
  *
- * The one addition: a script tag before </body> for /app/v1-home-link.js,
- * which puts a Follow-up button on v1's home page. The file itself is never
- * changed.
+ * The one addition: a script tag before </body> for /app/v1-extras.js
+ * (apps/server/public), which adds a Username box to v1's sign-in screen and
+ * a "Backup & PDFs" button to its home page, and saves the PDF when a report
+ * is issued. The file itself is never changed.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -26,11 +27,11 @@ export interface V1Version {
   bytes: number;
 }
 
-/** The script tag added to v1's page: the Follow-up button on its home page. */
-export const HOME_LINK_TAG = '<script src="/app/v1-home-link.js" defer></script>';
+/** The script tag added to v1's page (see above). */
+export const EXTRAS_TAG = '<script src="/app/v1-extras.js" defer></script>';
 
 export interface V1Page {
-  /** v1's page as served: the built file, plus HOME_LINK_TAG before </body>. */
+  /** v1's page as served: the built file, plus EXTRAS_TAG before </body>. */
   html: Buffer;
   /** The built file, byte for byte. */
   original: Buffer;
@@ -76,6 +77,6 @@ export function loadV1Page(dir: string): V1Page {
   const text = original.toString("utf8");
   const end = text.lastIndexOf("</body>");
   if (end < 0) throw new Error("apps/v1-web/index.html has no </body>.");
-  const html = Buffer.from(`${text.slice(0, end)}${HOME_LINK_TAG}\n${text.slice(end)}`, "utf8");
+  const html = Buffer.from(`${text.slice(0, end)}${EXTRAS_TAG}\n${text.slice(end)}`, "utf8");
   return { html, original, version, contentSecurityPolicy: v1ContentSecurityPolicy(text) };
 }

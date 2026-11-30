@@ -7,7 +7,6 @@ export default defineConfig({
   },
   test: {
     include: ["packages/*/test/**/*.test.{ts,mjs}", "apps/*/test/**/*.test.ts"],
-    globalSetup: ["tests/setup/database.ts"],
     testTimeout: 20_000,
     hookTimeout: 30_000,
   },

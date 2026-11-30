@@ -33,9 +33,9 @@ export default defineConfig({
   },
   projects: [...(engines.includes("chromium") ? chromium : []), ...(engines.includes("webkit") ? webkit : [])],
   webServer: {
-    // A fresh test database with the test data, and the built server (npm run build first).
+    // The built server (npm run build first), with an empty data folder.
     command: "npx tsx tests/e2e/serve.ts",
-    url: `http://127.0.0.1:${PORT}/api/health`,
+    url: `http://127.0.0.1:${PORT}/health`,
     env: { PORT: String(PORT) },
     reuseExistingServer: false,
     timeout: 60_000,

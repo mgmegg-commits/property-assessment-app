@@ -1,62 +1,35 @@
 /**
- * v1's page, served unchanged, working against v2's server: sign-in, the
- * Follow-up button on its home page, a report made and issued in v1's own
- * screens, and a report round-tripped through v1's load and save.
+ * v1's page, served unchanged, working against v2's server: sign-in with a
+ * username, and a report round-tripped through v1's load and save.
  */
-/* eslint-disable @typescript-eslint/no-explicit-any -- reports are read as plain JSON */
 import { expect, test } from "@playwright/test";
-import { PASSWORD, blockCdns, items, signIn, unique, v1Report, watchForErrors } from "./helpers.js";
+import { PASSWORD, blockCdns, signIn, unique, v1Report, watchForErrors } from "./helpers.js";
 
 test.beforeEach(async ({ context }) => {
   await blockCdns(context);
   await context.addInitScript({ content: 'localStorage.setItem("crb.testTools", "1");' });
 });
 
-test("sign in with the one password; the home page has a Follow-up button", async ({ page }) => {
+test("sign in with the username and password; the username is remembered on this device", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/");
+  const username = page.locator("#crbUsername");
+  await expect(username).toBeVisible();
+  await expect(username).toHaveAttribute("autocapitalize", "none");
+  await username.fill("Cecil");
   await page.fill("#loginPassword", "wrong");
   await page.click('#loginForm button[type="submit"]');
-  await expect(page.getByText("That password isn't right.")).toBeVisible();
+  await expect(page.getByText("That username or password isn't right.")).toBeVisible();
+  // v1 redraws its sign-in screen to show the message; the username is still there.
+  await expect(page.locator("#crbUsername")).toHaveValue("Cecil");
   await page.fill("#loginPassword", PASSWORD);
   await page.click('#loginForm button[type="submit"]');
-  await expect(page.locator('[data-act="openWalkUpload"]')).toBeVisible();
-  const followUp = page.locator("#crbFollowUp");
-  await expect(followUp).toHaveText("Follow-up");
-  await followUp.click();
-  await expect(page).toHaveURL(/\/follow-up/);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(/Follow-up|Sign in/);
-  expect(errors).toEqual([]);
-});
+  await expect(page.locator("#loginForm")).toHaveCount(0);
+  expect((await (await page.request.get("/api/session")).json()).authenticated).toBe(true);
 
-test("a report made and issued in v1's screens becomes follow-up items", async ({ page, request }, testInfo) => {
-  test.skip(!testInfo.project.name.startsWith("desktop"), "one browser size is enough for v1's own screens");
-  test.setTimeout(120_000);
-  const errors = watchForErrors(page);
-  await signIn(page.request);
-  await page.goto("/");
-  await page.click('[data-act="testNewAssessment"]');
-  await page.waitForURL(/#a-[a-z0-9]+-review/, { timeout: 60_000 });
-  const id = page.url().match(/#a-([a-z0-9]+)-/)![1]!;
-  await expect(page.locator("#savestate")).toHaveText("Saved", { timeout: 30_000 });
-  const report = await (await page.request.get(`/api/assessments/${id}`)).json();
-  expect(report.photos.length).toBe(12);
-  const photo = await page.request.get(`/files/${report.photos[0].asset}`);
-  expect(photo.headers()["content-type"]).toBe("image/jpeg");
-
-  await page.click('[data-act="issueReport"]');
-  await expect(page.getByText(/issued and locked/)).toBeVisible();
-  await signIn(request);
-  // v1's test report always has the same property name, so another browser's run may have issued one too: count this report's.
-  const ours = async () => (await items(request, report.propertyName)).filter((i: any) => i.reportId === id);
-  await expect.poll(async () => (await ours()).length).toBeGreaterThan(0);
-  const made = await ours();
-  const actions = report.sections.flatMap((s: any) => s.items.flatMap((i: any) => i.findings)).filter((f: any) => !f.observationOnly);
-  expect(made).toHaveLength(actions.length);
-  expect(made.map((i: any) => i.number)).toEqual(made.map((_: unknown, n: number) => `A${n + 1}`));
-  const issued = await (await page.request.get(`/api/assessments/${id}`)).json();
-  expect(issued.status).toBe("issued");
-  expect(issued.schema).toBe(6);
+  await page.context().clearCookies();
+  await page.reload();
+  await expect(page.locator("#crbUsername")).toHaveValue("Cecil");
   expect(errors).toEqual([]);
 });
 
