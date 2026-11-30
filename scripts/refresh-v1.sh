@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Rebuilds v1's front end from a v1 commit into apps/v1-web/, and refreshes
+# Rebuilds v1's front end from a v1 commit into apps/v1-web/ (the page, and
+# v1-pdf.js: v1's PDF code on its own, for the issued PDF), and refreshes
 # v1's server tests (and the v1 model files they import) in tests/v1-server/.
 # Nothing in the v1 repo is changed: it's cloned into a temporary folder.
 #
@@ -22,15 +23,20 @@ full=$(git -C "$work/v1" rev-parse HEAD)
 
 echo "Building v1 at ${full:0:7}…"
 (cd "$work/v1" && npm ci --no-audit --no-fund --ignore-scripts >/dev/null && node scripts/build.mjs >/dev/null)
+# v1's PDF code on its own, with v1's own esbuild, the way v1 bundles its page.
+cp "$here/scripts/v1-pdf-entry.js" "$work/v1/src/crb-pdf-entry.js"
+(cd "$work/v1" && npx esbuild src/crb-pdf-entry.js --bundle --format=iife --target=es2020 --legal-comments=none --outfile=dist/web/v1-pdf.js --log-level=warning)
 
 # The page: v1's own build output, unchanged.
 mkdir -p "$here/apps/v1-web"
 cp "$work/v1/dist/web/index.html" "$here/apps/v1-web/index.html"
+cp "$work/v1/dist/web/v1-pdf.js" "$here/apps/v1-web/v1-pdf.js"
 node - "$here/apps/v1-web" "$full" "$(git -C "$work/v1" log -1 --format=%cI)" "$(git -C "$work/v1" log -1 --format=%s)" <<'NODE'
 const [dir, commit, committedAt, subject] = process.argv.slice(2);
 const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const page = readFileSync(`${dir}/index.html`);
+const pdf = readFileSync(`${dir}/v1-pdf.js`);
 const version = {
   repo: "mgmegg-commits/cecil-report-app",
   commit,
@@ -40,6 +46,12 @@ const version = {
   sha256: createHash("sha256").update(page).digest("hex"),
   bytes: page.length,
   builtWith: "npm ci && node scripts/build.mjs (dist/web/index.html)",
+  pdf: {
+    file: "v1-pdf.js",
+    sha256: createHash("sha256").update(pdf).digest("hex"),
+    bytes: pdf.length,
+    builtWith: "esbuild scripts/v1-pdf-entry.js --bundle --format=iife --target=es2020",
+  },
 };
 writeFileSync(`${dir}/VERSION.json`, JSON.stringify(version, null, 2) + "\n");
 NODE

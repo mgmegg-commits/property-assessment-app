@@ -3,7 +3,7 @@
  * a draft; the server builds the prompt (packages/core), asks Claude, checks
  * the answer, and hands the draft back: findings, subsection ratings and notes,
  * and section summaries. v1's page then places the photos and applies it.
- * Ported from v1 server/drafting.js at 03104a2, with jobs in PostgreSQL.
+ * Ported from v1 server/drafting.js at 03104a2, with jobs in SQLite.
  *
  * Jobs run in the background because a draft can take a minute or two; the
  * page polls GET /api/jobs/:id.
@@ -11,9 +11,8 @@
 import { buildDraftPrompt, buildSpellingPrompt, phraseLibrary, readDraft, recentExamples } from "@crb/core";
 import type { Config } from "./config.js";
 import { DraftFailed, createClaudeClient, requestDraft, requestSpelling, type ClaudeClient } from "./claude.js";
+import type { Log } from "./log.js";
 import { newId, type Json, type Storage } from "./storage.js";
-
-type Log = { error: (...args: unknown[]) => void };
 
 export class DraftingService {
   private claude: ClaudeClient | null;
@@ -35,32 +34,32 @@ export class DraftingService {
     return requestSpelling({ client: this.claudeClient(), model: this.config.draftModel, prompt: buildSpellingPrompt(texts) });
   }
 
-  getJob(id: string): Promise<Json | null> {
+  getJob(id: string): Json | null {
     return this.storage.getJob(id);
   }
 
   /** A restart leaves running jobs unfinished; say so instead of spinning forever. */
-  async failInterruptedJobs(): Promise<void> {
-    for (const job of await this.storage.runningJobs()) {
-      await this.storage.saveJob({ ...job, status: "failed", error: "The website restarted while drafting. Try again." });
+  failInterruptedJobs(): void {
+    for (const job of this.storage.runningJobs()) {
+      this.storage.saveJob({ ...job, status: "failed", error: "The website restarted while drafting. Try again." });
     }
   }
 
-  async start(assessmentId: string): Promise<Json> {
+  start(assessmentId: string): Json {
     const job = { id: newId(), assessmentId, status: "running", createdAt: Date.now() };
-    await this.storage.saveJob(job);
+    this.storage.saveJob(job);
     this.run(job).catch((e) => this.log.error("Drafting job crashed", e));
     return job;
   }
 
   private async run(job: Json): Promise<void> {
     try {
-      const assessment = await this.storage.getAssessment(job.assessmentId);
-      const transcript = await this.storage.getDoc("transcripts", job.assessmentId);
+      const assessment = this.storage.getAssessment(job.assessmentId);
+      const transcript = this.storage.getDoc("transcripts", job.assessmentId);
       if (!assessment || !transcript) throw new DraftFailed("Save the report and its walk-through before drafting.");
       if (assessment.status === "issued") throw new DraftFailed("This report has been issued. Start a revision before drafting again.");
-      const examples = recentExamples(await this.storage.listDocs("training"), { limit: this.config.trainingExamples, excludeAssessmentId: assessment.id });
-      const phrases = phraseLibrary(await this.storage.getSettings());
+      const examples = recentExamples(this.storage.listDocs("training"), { limit: this.config.trainingExamples, excludeAssessmentId: assessment.id });
+      const phrases = phraseLibrary(this.storage.getSettings());
       const answer = await requestDraft({ client: this.claudeClient(), model: this.config.draftModel, prompt: buildDraftPrompt(assessment, transcript.segments, examples, phrases) });
       Object.assign(job, { status: "done", draft: readDraft(answer, transcript.segments), examplesUsed: examples.length, finishedAt: Date.now() });
     } catch (error) {
@@ -68,6 +67,6 @@ export class DraftingService {
       if (!expected) this.log.error("Drafting failed", error);
       Object.assign(job, { status: "failed", error: expected ? (error as Error).message : "Drafting failed on the website. Try again.", finishedAt: Date.now() });
     }
-    await this.storage.saveJob(job);
+    this.storage.saveJob(job);
   }
 }

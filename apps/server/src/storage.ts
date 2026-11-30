@@ -1,20 +1,19 @@
 /**
- * v1's storage (v1 server/storage.js), in PostgreSQL, with photo files on disk.
+ * v1's storage (v1 server/storage.js), in SQLite, with files on disk.
  *
  *   report          v1's reports, exactly as v1's page sends them (schema 6)
  *   setting         Branding & settings, one document
  *   doc             transcripts, training examples, versions, version indexes
- *   file            photo and logo files; bytes under <dataDir>/files/<id>
+ *   file            photos, logos and issued PDFs; the bytes are DATA_DIR/files/<id>
  *   job             drafting jobs
  *
- * Nothing is ever removed: deleting a report or a file hides it.
+ * Nothing is ever removed: deleting a report or a photo hides it.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { createReadStream, mkdirSync } from "node:fs";
+import { rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type pg from "pg";
-import type { Pool } from "./db.js";
+import { now, type Db } from "./db.js";
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 /** Collections v1's page may read and write as plain documents. */
@@ -31,6 +30,8 @@ export function assertId(id: unknown): string {
   return id;
 }
 
+export const isId = (id: unknown): id is string => typeof id === "string" && ID.test(id);
+
 export const newId = (): string => randomUUID().replace(/-/g, "");
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- v1's documents are opaque JSON to the server */
@@ -41,16 +42,20 @@ export interface FileMeta {
   contentType: string;
   bytes: number;
   sha256: string;
-  hidden: boolean;
+  createdAt: string;
+  hiddenAt: string | null;
 }
 
-type Queryable = Pool | pg.PoolClient;
+interface FileRow { id: string; content_type: string; bytes: number; sha256: string; created_at: string; hidden_at: string | null }
+const fileMeta = (row: FileRow): FileMeta => ({ id: row.id, contentType: row.content_type, bytes: row.bytes, sha256: row.sha256, createdAt: row.created_at, hiddenAt: row.hidden_at });
+
+export const sha256 = (data: Buffer): string => createHash("sha256").update(data).digest("hex");
+
+const parse = (row: unknown): Json | null => (row ? JSON.parse((row as { doc: string }).doc) : null);
 
 export class Storage {
-  constructor(readonly pool: Pool, readonly dataDir: string) {}
-
-  async init(): Promise<void> {
-    await mkdir(this.filesDir, { recursive: true });
+  constructor(readonly db: Db, readonly dataDir: string) {
+    mkdirSync(this.filesDir, { recursive: true });
   }
 
   get filesDir(): string {
@@ -60,125 +65,132 @@ export class Storage {
   /* ---------- Reports ---------- */
 
   /** The number that changes whenever a report changes (v1's "version"). */
-  async version(db: Queryable = this.pool): Promise<number> {
-    const { rows } = await db.query<{ value: string }>("SELECT value FROM change_counter WHERE id = 1");
-    return Number(rows[0]?.value ?? 0);
+  version(): number {
+    return (this.db.prepare("SELECT value FROM change_counter WHERE id = 1").get() as { value: number }).value;
   }
 
-  private async bumpVersion(db: Queryable): Promise<void> {
-    await db.query("UPDATE change_counter SET value = value + 1 WHERE id = 1");
+  private bumpVersion(): void {
+    this.db.prepare("UPDATE change_counter SET value = value + 1 WHERE id = 1").run();
   }
 
-  async listAssessments(): Promise<Json[]> {
-    const { rows } = await this.pool.query<{ doc: Json }>("SELECT doc FROM report WHERE deleted_at IS NULL ORDER BY created_at");
-    return rows.map((r) => r.doc);
+  listAssessments(): Json[] {
+    return this.db.prepare("SELECT doc FROM report WHERE deleted_at IS NULL ORDER BY created_at, id").all().map(parse);
   }
 
-  async getAssessment(id: string, db: Queryable = this.pool): Promise<Json | null> {
-    const { rows } = await db.query<{ doc: Json }>("SELECT doc FROM report WHERE id = $1 AND deleted_at IS NULL", [assertId(id)]);
-    return rows[0]?.doc ?? null;
+  getAssessment(id: string): Json | null {
+    return parse(this.db.prepare("SELECT doc FROM report WHERE id = ? AND deleted_at IS NULL").get(assertId(id)));
   }
 
-  /** Saves a report as sent. Runs in the caller's transaction when given one. */
-  async saveAssessment(doc: Json, db: Queryable = this.pool): Promise<void> {
-    await db.query(
-      `INSERT INTO report (id, doc) VALUES ($1, $2)
-       ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc, updated_at = now(), deleted_at = NULL`,
-      [assertId(doc.id), JSON.stringify(doc)],
-    );
-    await this.bumpVersion(db);
+  /** Whether a report with this id was ever saved, hidden or not. */
+  hasAssessment(id: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM report WHERE id = ?").get(assertId(id)));
+  }
+
+  /** Saves a report as sent (bringing a hidden one back, as v1 did). Call inside a transaction with its checks. */
+  saveAssessment(doc: Json): void {
+    const at = now();
+    this.db.prepare(
+      `INSERT INTO report (id, doc, created_at, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, deleted_at = NULL`,
+    ).run(assertId(doc.id), JSON.stringify(doc), at, at);
+    this.bumpVersion();
   }
 
   /** "Delete": the report leaves the list and answers 404, but is kept. */
-  async deleteAssessment(id: string): Promise<void> {
-    await this.pool.query("UPDATE report SET deleted_at = coalesce(deleted_at, now()) WHERE id = $1", [assertId(id)]);
-    await this.bumpVersion(this.pool);
+  deleteAssessment(id: string): void {
+    this.db.prepare("UPDATE report SET deleted_at = coalesce(deleted_at, ?) WHERE id = ?").run(now(), assertId(id));
+    this.bumpVersion();
   }
 
   /* ---------- Settings ---------- */
 
-  async getSettings(): Promise<Json | null> {
-    const { rows } = await this.pool.query<{ doc: Json }>("SELECT doc FROM setting WHERE id = 1");
-    return rows[0]?.doc ?? null;
+  getSettings(): Json | null {
+    return parse(this.db.prepare("SELECT doc FROM setting WHERE id = 1").get());
   }
 
-  async saveSettings(doc: Json): Promise<void> {
-    await this.pool.query(
-      "INSERT INTO setting (id, doc) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc, updated_at = now()",
-      [JSON.stringify(doc ?? {})],
-    );
+  saveSettings(doc: Json): void {
+    this.db.prepare("INSERT INTO setting (id, doc, updated_at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at")
+      .run(JSON.stringify(doc ?? {}), now());
   }
 
   /* ---------- Documents ---------- */
 
-  async getDoc(collection: string, id: string): Promise<Json | null> {
-    const { rows } = await this.pool.query<{ doc: Json }>("SELECT doc FROM doc WHERE collection = $1 AND id = $2", [collection, assertId(id)]);
-    return rows[0]?.doc ?? null;
+  getDoc(collection: string, id: string): Json | null {
+    return parse(this.db.prepare("SELECT doc FROM doc WHERE collection = ? AND id = ?").get(collection, assertId(id)));
   }
 
-  async putDoc(collection: string, id: string, doc: Json): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO doc (collection, id, doc) VALUES ($1, $2, $3)
-       ON CONFLICT (collection, id) DO UPDATE SET doc = EXCLUDED.doc, updated_at = now()`,
-      [collection, assertId(id), JSON.stringify(doc)],
-    );
+  putDoc(collection: string, id: string, doc: Json): void {
+    this.db.prepare(
+      `INSERT INTO doc (collection, id, doc, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (collection, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at`,
+    ).run(collection, assertId(id), JSON.stringify(doc ?? null), now());
   }
 
-  async listDocs(collection: string): Promise<Json[]> {
-    const { rows } = await this.pool.query<{ doc: Json }>("SELECT doc FROM doc WHERE collection = $1 ORDER BY id", [collection]);
-    return rows.map((r) => r.doc);
+  listDocs(collection: string): Json[] {
+    return this.db.prepare("SELECT doc FROM doc WHERE collection = ? ORDER BY id").all(collection).map(parse);
   }
 
   /* ---------- Files ---------- */
 
-  /** Stores a file's bytes (written to a temporary file first, so a crash never leaves half a photo). */
+  filePath(id: string): string {
+    return path.join(this.filesDir, assertId(id));
+  }
+
+  /**
+   * Stores a file's bytes under a new id. They're written to a temporary file
+   * first, so a crash never leaves half a photo, and recorded only once
+   * they're on disk.
+   */
   async putFile(buffer: Buffer, contentType: string): Promise<string> {
     const id = newId();
-    const file = path.join(this.filesDir, id);
+    const file = this.filePath(id);
     const temp = `${file}.${process.pid}.tmp`;
     await writeFile(temp, buffer);
     await rename(temp, file);
-    await this.pool.query("INSERT INTO file (id, content_type, bytes, sha256) VALUES ($1, $2, $3, $4)", [
-      id, contentType, buffer.length, createHash("sha256").update(buffer).digest("hex"),
-    ]);
+    this.recordFile({ id, contentType, bytes: buffer.length, sha256: sha256(buffer), createdAt: now(), hiddenAt: null });
     return id;
   }
 
-  async getFileMeta(id: string): Promise<FileMeta | null> {
-    const { rows } = await this.pool.query<{ id: string; content_type: string; bytes: number; sha256: string; hidden_at: Date | null }>(
-      "SELECT id, content_type, bytes, sha256, hidden_at FROM file WHERE id = $1", [assertId(id)],
-    );
-    const row = rows[0];
-    return row ? { id: row.id, contentType: row.content_type, bytes: row.bytes, sha256: row.sha256, hidden: Boolean(row.hidden_at) } : null;
+  /** Records a file already on disk at filePath(id) (putFile, or a restored backup). */
+  recordFile(meta: FileMeta): void {
+    this.db.prepare("INSERT INTO file (id, content_type, bytes, sha256, created_at, hidden_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(assertId(meta.id), meta.contentType, meta.bytes, meta.sha256, meta.createdAt, meta.hiddenAt);
+  }
+
+  getFileMeta(id: string): FileMeta | null {
+    const row = this.db.prepare("SELECT * FROM file WHERE id = ?").get(assertId(id)) as FileRow | undefined;
+    return row ? fileMeta(row) : null;
+  }
+
+  listFiles(): FileMeta[] {
+    return (this.db.prepare("SELECT * FROM file ORDER BY created_at, id").all() as unknown as FileRow[]).map(fileMeta);
   }
 
   fileStream(id: string) {
-    return createReadStream(path.join(this.filesDir, assertId(id)));
+    return createReadStream(this.filePath(id));
   }
 
   /** "Delete": the file is hidden, never removed, so older versions of a report still show it. */
-  async hideFile(id: string): Promise<void> {
-    await this.pool.query("UPDATE file SET hidden_at = coalesce(hidden_at, now()) WHERE id = $1", [assertId(id)]);
+  hideFile(id: string): void {
+    this.db.prepare("UPDATE file SET hidden_at = coalesce(hidden_at, ?) WHERE id = ?").run(now(), assertId(id));
   }
 
   /* ---------- Drafting jobs ---------- */
 
-  async saveJob(job: Json): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO job (id, assessment_id, doc) VALUES ($1, $2, $3)
-       ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc, updated_at = now()`,
-      [job.id, job.assessmentId, JSON.stringify(job)],
-    );
+  saveJob(job: Json): void {
+    const at = now();
+    this.db.prepare(
+      `INSERT INTO job (id, assessment_id, status, doc, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET status = excluded.status, doc = excluded.doc, updated_at = excluded.updated_at`,
+    ).run(job.id, job.assessmentId, job.status, JSON.stringify(job), at, at);
   }
 
-  async getJob(id: string): Promise<Json | null> {
-    const { rows } = await this.pool.query<{ doc: Json }>("SELECT doc FROM job WHERE id = $1", [assertId(id)]);
-    return rows[0]?.doc ?? null;
+  getJob(id: string): Json | null {
+    return parse(this.db.prepare("SELECT doc FROM job WHERE id = ?").get(assertId(id)));
   }
 
-  async runningJobs(): Promise<Json[]> {
-    const { rows } = await this.pool.query<{ doc: Json }>("SELECT doc FROM job WHERE doc ->> 'status' = 'running'");
-    return rows.map((r) => r.doc);
+  runningJobs(): Json[] {
+    return this.db.prepare("SELECT doc FROM job WHERE status = 'running'").all().map(parse);
   }
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

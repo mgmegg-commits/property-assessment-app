@@ -1,7 +1,6 @@
-# Cecil's Report Builder: one copy of the app.
-#   db     PostgreSQL: records, documents, the audit trail
-#   app    the server and web app (built from this folder's Dockerfile)
-#   caddy  HTTPS in front of the app
+# Cecil's Report Builder: one copy of the app on this computer.
+#   app    the server, with its SQLite database and photos in the app-data volume
+#   caddy  HTTPS in front of the app, for iPads and iPhones on the same Wi-Fi
 #
 # Settings come from .env (./start.sh creates it from .env.example).
 # On a Mac, run ./start.sh rather than docker compose directly: it also works
@@ -10,45 +9,20 @@
 name: cecils-report-builder
 
 services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: reports
-      POSTGRES_USER: reports
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./start.sh first; it creates .env with a database password}
-    volumes:
-      - db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U reports -d reports"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-    restart: unless-stopped
-
   app:
     build: .
     image: cecils-report-builder:local
     environment:
-      DATABASE_URL: postgres://reports:${POSTGRES_PASSWORD}@db:5432/reports
       APP_ENV: ${APP_ENV:-production}
-      LOAD_FIXTURES: ${LOAD_FIXTURES:-0}
-      FIXTURES_DIR: /fixtures
+      APP_USERNAME: ${APP_USERNAME:?Run ./start.sh first; it creates .env with a username}
       APP_PASSWORD: ${APP_PASSWORD:?Run ./start.sh first; it creates .env with a password}
       SESSION_SECRET: ${SESSION_SECRET:?Run ./start.sh first; it creates .env with a session secret}
       DATA_DIR: /data
-      # The address personal update links use (./start.sh sets it to this computer's HTTPS address).
-      PUBLIC_URL: ${PUBLIC_URL:-}
-      TIME_ZONE: ${TIME_ZONE:-America/Chicago}
       # Drafting with Claude: optional; everything else works without it.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
-      # Photos, never removed. Back this up with the database.
+      # The database and every photo, never removed. "PDFs & backup" downloads all of it.
       - app-data:/data
-      # Test data, read-only. Only loaded when APP_ENV=development and LOAD_FIXTURES=1.
-      - ./tests/fixtures/seed:/fixtures:ro
-    depends_on:
-      db:
-        condition: service_healthy
     restart: unless-stopped
 
   caddy:
@@ -74,7 +48,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  db-data:
   app-data:
   caddy-data:
   caddy-config:

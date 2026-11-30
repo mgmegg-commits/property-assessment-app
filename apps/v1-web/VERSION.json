@@ -6,5 +6,11 @@
   "file": "index.html",
   "sha256": "9e35a16c02e572e7618d4e475fb6e628ba4a336c44d703316dfe9cc54acc23de",
   "bytes": 393596,
-  "builtWith": "npm ci && node scripts/build.mjs (dist/web/index.html)"
+  "builtWith": "npm ci && node scripts/build.mjs (dist/web/index.html)",
+  "pdf": {
+    "file": "v1-pdf.js",
+    "sha256": "15dc11b527f9e4ec7d78d0a497a95ddc620e44d33346d48b97fef59a9af26949",
+    "bytes": 68313,
+    "builtWith": "esbuild scripts/v1-pdf-entry.js --bundle --format=iife --target=es2020"
+  }
 }

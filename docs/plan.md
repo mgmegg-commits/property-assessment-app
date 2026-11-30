@@ -483,6 +483,8 @@ What stays is a **plain JSON import for test data** (step 2.10). It takes a v1 b
 
 ## 10. The simplified build (Nov 26, 2026)
 
+> **Nov 30, 2026:** the server now runs on Express and SQLite (under `DATA_DIR`) and deploys to Render, instead of Fastify and PostgreSQL; the action tracker is rebuilt on it in the next step. Where this section says PostgreSQL, JSONB or Fastify, read SQLite, JSON text and Express. See `docs/decisions.md` (Nov 30 rows) and `docs/deploy-render.md`.
+
 ### Why
 
 The full plan (sections 1 to 9) is too big for what's needed now: Cecil's beta test with a skilled nursing operator that owns 45 sites. This build is the simplest v2 that works end to end. Everything else waits until there's a paying customer who needs it (see "Later, if needed").

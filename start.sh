@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts Cecil's Report Builder on this computer, with test data.
+# Starts Cecil's Report Builder on this computer (a test copy).
 # Needs Docker (Docker Desktop on a Mac). Run it again any time: it keeps your
 # test data and rebuilds the app if the code changed. Stop it with ./stop.sh.
 set -euo pipefail
@@ -16,7 +16,7 @@ fi
 
 random() { LC_ALL=C tr -dc "$1" </dev/urandom 2>/dev/null | head -c "$2" || true; }
 
-# Settings for this computer: created once, with new passwords and secrets.
+# Settings for this computer: created once, with a new password and secret.
 if [ ! -f .env ]; then
   cp .env.example .env
   echo "Created .env with this computer's settings."
@@ -31,7 +31,7 @@ fill() {
     printf '%s=%s\n' "$key" "$value" >> .env
   fi
 }
-fill POSTGRES_PASSWORD "$(random 'a-f0-9' 48)"
+fill APP_USERNAME "cecil"
 fill APP_PASSWORD "$(random 'a-km-zA-HJ-NP-Z2-9' 12)"
 fill SESSION_SECRET "$(random 'a-f0-9' 64)"
 set -a
@@ -66,8 +66,6 @@ export SITE_ADDRESSES="$sites"
 export PRIMARY_URL="https://${device_host}:${HTTPS_PORT}"
 # A device that opens the app by IP address sends no server name, so Caddy needs a default.
 export DEFAULT_SNI="${lan_ip:-localhost}"
-# Personal update links point phones at this computer's HTTPS address.
-export PUBLIC_URL="${PRIMARY_URL}"
 
 echo "Starting Cecil's Report Builder (the first time takes a few minutes)…"
 docker compose up -d --build --wait
@@ -75,7 +73,7 @@ docker compose up -d --build --wait
 # Caddy can take a moment to answer after its container starts; wait for it.
 if command -v curl >/dev/null 2>&1; then
   for _ in $(seq 1 30); do
-    curl --noproxy '*' --silent --fail --output /dev/null "http://localhost:${APP_PORT}/api/health" && break
+    curl --noproxy '*' --silent --fail --output /dev/null "http://localhost:${APP_PORT}/health" && break
     sleep 1
   done
 fi
@@ -87,8 +85,9 @@ Cecil's Report Builder is running.
   On this computer:         http://localhost:${APP_PORT}
   On an iPad or iPhone:     ${PRIMARY_URL}
     (same Wi-Fi; the first time on each device, open http://${device_host}:${SETUP_PORT} and follow the steps)
+  Username:                 ${APP_USERNAME}   (in .env as APP_USERNAME)
   Password:                 ${APP_PASSWORD}   (in .env as APP_PASSWORD)
-  Follow-up:                http://localhost:${APP_PORT}/follow-up
+  Test data:                tick "Show testing tools" on the home page, then make a test report
 
 Stop it with ./stop.sh. Your test data is kept for next time.
 EOF

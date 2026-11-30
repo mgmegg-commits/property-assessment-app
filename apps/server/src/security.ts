@@ -1,8 +1,9 @@
 /**
- * Security headers on every response. The web app loads only its own files
- * (no CDNs), so the content security policy can allow 'self' alone.
+ * Security headers on every response. The app's own pages load only its own
+ * files (no CDNs), so their content security policy allows 'self' alone.
+ * v1's page sets its own (v1page.ts): it has inline code and CDN libraries.
  */
-import type { FastifyInstance } from "fastify";
+import type { NextFunction, Request, Response } from "express";
 
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -27,13 +28,12 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "x-robots-tag": "noindex, nofollow",
 };
 
-export function addSecurityHeaders(app: FastifyInstance): void {
-  app.addHook("onSend", async (_request, reply, payload) => {
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-      // A route may set its own policy (v1's page does: it has inline code and CDN libraries).
-      if (!reply.hasHeader(name)) reply.header(name, value);
-    }
-    if (!reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
-    return payload;
-  });
+/**
+ * Express middleware: the headers above, and no caching, set before any route
+ * runs. A route that needs something else (v1's page, a photo) sets its own.
+ */
+export function securityHeaders(_request: Request, response: Response, next: NextFunction): void {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.setHeader(name, value);
+  response.setHeader("cache-control", "no-store");
+  next();
 }

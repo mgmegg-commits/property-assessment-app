@@ -1,11 +1,9 @@
 /**
  * v1's JSON API (v1 server/app.js at 03104a2), route for route, so v1's page
- * works unchanged. Only the storage differs: PostgreSQL and the data volume
+ * works unchanged. Only the storage differs: SQLite and files under DATA_DIR
  * instead of v1's files. v1's own tests/server.test.mjs runs against it
  * (tests/v1-server).
  *
- *   GET  /api/session                public: { app, authenticated, drafting }
- *   POST /api/login, /api/logout     public
  *   GET  /api/assessments/version    a number that changes when any report does
  *   GET  /api/assessments            { version, assessments }
  *   GET|PUT|DELETE /api/assessments/:id   (DELETE hides the report)
@@ -14,147 +12,139 @@
  *   POST /api/files, GET /files/:id, DELETE /api/files/:id (hides the file)
  *   POST /api/assessments/:id/draft, GET /api/jobs/:id
  *   POST /api/spelling
+ *
+ * Sign-in (/api/session, /api/login, /api/logout) is in app.ts. Every route
+ * here needs it.
  */
-import type { FastifyInstance } from "fastify";
-import type { Auth } from "./auth.js";
+import express, { type Router } from "express";
+import { HttpError, handle } from "./http.js";
 import { DraftFailed } from "./claude.js";
-import type { Config } from "./config.js";
+import { transaction } from "./db.js";
 import type { DraftingService } from "./drafting.js";
 import { DOC_COLLECTIONS, assertId, type Json, type Storage } from "./storage.js";
 
 export const MB = 1_048_576;
-export const LIMITS = { json: 4 * MB, file: 25 * MB };
+export const JSON_LIMIT = 4 * MB;
+export const FILE_LIMIT = 25 * MB;
+/** What v1's page sends: photos (HEIC is turned into JPEG on the device) and logos. */
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-export class HttpError extends Error {
-  constructor(readonly statusCode: number, message: string) {
-    super(message);
-  }
-}
-
-/** Called inside the transaction that saves a report, with the report as it was before (or null). */
-export type OnReportSaved = (doc: Json, previous: Json | null, db: import("pg").PoolClient) => Promise<void>;
+/** Called inside the transaction that saves a report, with the report as it was before (or null). May throw to refuse the save. */
+export type OnReportSaving = (doc: Json, previous: Json | null) => void;
 
 export interface V1ApiOptions {
   storage: Storage;
-  auth: Auth;
   drafting: DraftingService;
-  config: Pick<Config, "claudeConfigured">;
-  onReportSaved?: OnReportSaved;
+  /** Checks and records that run with every save (issuing: issue.ts). */
+  onReportSaving?: OnReportSaving[];
+  /** What a save answers besides { ok, version } (issue.ts says when a revision was just issued). */
+  onReportSaved?: (doc: Json, previous: Json | null) => Record<string, unknown>;
 }
 
-const docCollection = (name: string): string => {
-  if (!DOC_COLLECTIONS.has(name)) throw new HttpError(404, "Not found.");
+const docCollection = (name: unknown): string => {
+  if (typeof name !== "string" || !DOC_COLLECTIONS.has(name)) throw new HttpError(404, "Not found.");
   return name;
 };
 
-export function registerV1Api(app: FastifyInstance, { storage, auth, drafting, config, onReportSaved }: V1ApiOptions): void {
-  const open = { config: { public: true } };
+const param = (value: unknown): string => assertId(value);
 
-  /* ---------- Sign-in ---------- */
-  app.get("/api/session", open, async (request) => ({
-    app: "cecils-report-builder",
-    authenticated: auth.isAuthenticated(request),
-    drafting: config.claudeConfigured,
-  }));
-  app.post("/api/login", open, async (request, reply) => {
-    auth.login(request, reply, (request.body as { password?: unknown } | null)?.password);
-    return { ok: true };
-  });
-  app.post("/api/logout", open, async (_request, reply) => {
-    auth.logout(reply);
-    return { ok: true };
-  });
+export function v1Api({ storage, drafting, onReportSaving = [], onReportSaved }: V1ApiOptions): Router {
+  const api = express.Router();
+  const json = express.json({ limit: JSON_LIMIT });
 
-  /* ---------- Reports and settings ---------- */
-  app.get("/api/assessments/version", async () => ({ version: await storage.version() }));
-  app.get("/api/assessments", async () => ({ version: await storage.version(), assessments: await storage.listAssessments() }));
-  app.get<{ Params: { id: string } }>("/api/assessments/:id", async (request) => {
-    const doc = await storage.getAssessment(request.params.id);
+  /* ---------- Reports ---------- */
+  api.get("/api/assessments/version", handle(() => ({ version: storage.version() })));
+  api.get("/api/assessments", handle(() => ({ version: storage.version(), assessments: storage.listAssessments() })));
+  api.get("/api/assessments/:id", handle((request) => {
+    const doc = storage.getAssessment(param(request.params.id));
     if (!doc) throw new HttpError(404, "Report not found.");
     return doc;
-  });
-  app.put<{ Params: { id: string } }>("/api/assessments/:id", { bodyLimit: LIMITS.json }, async (request) => {
+  }));
+  api.put("/api/assessments/:id", json, handle((request) => {
     const doc = request.body as Json;
-    if (!doc || typeof doc !== "object" || doc.id !== assertId(request.params.id) || doc.kind !== "assessment") {
+    if (!doc || typeof doc !== "object" || doc.id !== param(request.params.id) || doc.kind !== "assessment") {
       throw new HttpError(400, "The document doesn't match this report.");
     }
-    const client = await storage.pool.connect();
-    try {
-      await client.query("BEGIN");
-      // Saves of one report are one at a time, so issuing it is seen exactly once.
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`report:${doc.id}`]);
-      const previous = await storage.getAssessment(doc.id, client);
-      await storage.saveAssessment(doc, client);
-      if (onReportSaved) await onReportSaved(doc, previous, client);
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw error;
-    } finally {
-      client.release();
-    }
-    return { ok: true, version: await storage.version() };
-  });
-  app.delete<{ Params: { id: string } }>("/api/assessments/:id", async (request) => {
-    await storage.deleteAssessment(request.params.id);
+    // One transaction, run without a pause: saves of a report are one at a time, so issuing is seen exactly once.
+    const extra = transaction(storage.db, () => {
+      const previous = storage.getAssessment(doc.id);
+      for (const check of onReportSaving) check(doc, previous);
+      storage.saveAssessment(doc);
+      return onReportSaved ? onReportSaved(doc, previous) : {};
+    });
+    return { ok: true, version: storage.version(), ...extra };
+  }));
+  api.delete("/api/assessments/:id", handle((request) => {
+    storage.deleteAssessment(param(request.params.id));
     return { ok: true };
-  });
-  app.get("/api/settings", async () => (await storage.getSettings()) || {});
-  app.put("/api/settings", { bodyLimit: LIMITS.json }, async (request) => {
-    await storage.saveSettings(request.body);
+  }));
+
+  /* ---------- Settings ---------- */
+  api.get("/api/settings", handle(() => storage.getSettings() || {}));
+  api.put("/api/settings", json, handle((request) => {
+    storage.saveSettings(request.body);
     return { ok: true };
-  });
+  }));
 
   /* ---------- Transcripts, training examples and versions ---------- */
-  app.get<{ Params: { collection: string } }>("/api/docs/:collection", async (request) => storage.listDocs(docCollection(request.params.collection)));
-  app.get<{ Params: { collection: string; id: string }; Querystring: { optional?: string } }>("/api/docs/:collection/:id", async (request, reply) => {
-    const doc = await storage.getDoc(docCollection(request.params.collection), request.params.id);
+  api.get("/api/docs/:collection", handle((request) => storage.listDocs(docCollection(request.params.collection))));
+  api.get("/api/docs/:collection/:id", handle((request) => {
+    const doc = storage.getDoc(docCollection(request.params.collection), param(request.params.id));
     // ?optional=1: the page is only checking (e.g. a report with no versions yet), so a missing doc is null, not an error.
-    if (!doc && request.query.optional === "1") return reply.send(null);
+    if (!doc && request.query.optional === "1") return null;
     if (!doc) throw new HttpError(404, "Not found.");
     return doc;
-  });
-  app.put<{ Params: { collection: string; id: string } }>("/api/docs/:collection/:id", { bodyLimit: LIMITS.json }, async (request) => {
-    await storage.putDoc(docCollection(request.params.collection), request.params.id, request.body);
+  }));
+  api.put("/api/docs/:collection/:id", json, handle((request) => {
+    storage.putDoc(docCollection(request.params.collection), param(request.params.id), request.body);
     return { ok: true };
-  });
+  }));
 
   /* ---------- Photos and logos ---------- */
-  app.post("/api/files", { bodyLimit: LIMITS.file }, async (request, reply) => {
-    const type = String(request.headers["content-type"] || "").split(";")[0]!.trim();
-    if (!IMAGE_TYPES.includes(type) || !Buffer.isBuffer(request.body)) throw new HttpError(415, "Only JPEG, PNG and WebP images can be stored.");
-    reply.code(201);
+  // Photos belong to a report through the report itself (photos[], each finding's photos): one finding, many photos.
+  const image = express.raw({ type: () => true, limit: FILE_LIMIT });
+  api.post("/api/files", image, handle(async (request, response) => {
+    const type = String(request.headers["content-type"] || "").split(";")[0]!.trim().toLowerCase();
+    if (!IMAGE_TYPES.includes(type) || !Buffer.isBuffer(request.body) || request.body.length === 0) {
+      throw new HttpError(415, "Only JPEG, PNG and WebP images can be stored.");
+    }
+    response.status(201);
     return { id: await storage.putFile(request.body, type) };
+  }));
+  api.get("/files/:id", (request, response, next) => {
+    try {
+      const meta = storage.getFileMeta(param(request.params.id));
+      if (!meta) throw new HttpError(404, "File not found.");
+      // A hidden ("deleted") file is still served: an earlier version of a report may show it.
+      response
+        .setHeader("content-type", meta.contentType)
+        .setHeader("content-length", String(meta.bytes))
+        .setHeader("cache-control", "private, max-age=31536000, immutable");
+      const stream = storage.fileStream(meta.id);
+      stream.on("error", next);
+      stream.pipe(response);
+    } catch (error) {
+      next(error);
+    }
   });
-  app.get<{ Params: { id: string } }>("/files/:id", async (request, reply) => {
-    const meta = await storage.getFileMeta(request.params.id);
-    if (!meta) throw new HttpError(404, "File not found.");
-    // A hidden ("deleted") file is still served: an earlier version of a report may show it.
-    return reply
-      .header("content-type", meta.contentType)
-      .header("content-length", meta.bytes)
-      .header("cache-control", "private, max-age=31536000, immutable")
-      .send(storage.fileStream(meta.id));
-  });
-  app.delete<{ Params: { id: string } }>("/api/files/:id", async (request) => {
-    await storage.hideFile(request.params.id);
+  api.delete("/api/files/:id", handle((request) => {
+    storage.hideFile(param(request.params.id));
     return { ok: true };
-  });
+  }));
 
   /* ---------- Drafting ---------- */
-  app.post<{ Params: { id: string } }>("/api/assessments/:id/draft", async (request, reply) => {
-    reply.code(202);
-    return drafting.start(assertId(request.params.id));
-  });
-  app.get<{ Params: { id: string } }>("/api/jobs/:id", async (request) => {
-    const job = await drafting.getJob(assertId(request.params.id));
+  api.post("/api/assessments/:id/draft", json, handle((request, response) => {
+    response.status(202);
+    return drafting.start(param(request.params.id));
+  }));
+  api.get("/api/jobs/:id", handle((request) => {
+    const job = drafting.getJob(param(request.params.id));
     if (!job) throw new HttpError(404, "Job not found.");
     return job;
-  });
+  }));
 
   /* ---------- Spelling check ---------- */
-  app.post("/api/spelling", { bodyLimit: LIMITS.json }, async (request) => {
+  api.post("/api/spelling", json, handle(async (request) => {
     const texts = (request.body as { texts?: unknown } | null)?.texts;
     if (!Array.isArray(texts) || texts.length > 2000 || !texts.every((t) => typeof t === "string")) throw new HttpError(400, "Send the texts to check as a list.");
     try {
@@ -163,5 +153,7 @@ export function registerV1Api(app: FastifyInstance, { storage, auth, drafting, c
       if (error instanceof DraftFailed) throw new HttpError(503, error.message);
       throw error;
     }
-  });
+  }));
+
+  return api;
 }

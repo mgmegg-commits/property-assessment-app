@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>PDFs &amp; backup · Cecil's Report Builder</title>
+<link rel="stylesheet" href="/app/pages.css">
+<script src="/app/issued-pdf.js" defer></script>
+<script src="/app/backup.js" defer></script>
+</head>
+<body>
+<header class="top"><div class="wrap bar">
+  <a class="brand" href="/"><span class="mark">CI</span>Cecil's Report Builder</a>
+  <span class="spacer"></span>
+  <a class="btn" href="/" id="back">‹ Assessments</a>
+</div></header>
+<main class="wrap">
+  <h1 class="title">PDFs &amp; backup</h1>
+
+  <section class="panel" aria-labelledby="issuedTitle">
+    <h2 id="issuedTitle">Issued reports</h2>
+    <p class="muted small">Each issued revision, exactly as issued, with its PDF. They never change; a revision is a new entry.</p>
+    <ul class="list" id="issuedList"><li class="muted">Loading…</li></ul>
+    <div class="status" id="issuedStatus" role="status"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="backupTitle">
+    <h2 id="backupTitle">Backup</h2>
+    <p class="muted small">Everything in one file: every report, settings, transcripts, versions, issued reports, and every photo and PDF. Keep a copy somewhere other than this website. It can be imported here, or into a new copy.</p>
+    <a class="btn primary" href="/api/backup" id="downloadBackup" download>Download a full backup</a>
+  </section>
+
+  <section class="panel" aria-labelledby="importTitle">
+    <h2 id="importTitle">Import</h2>
+    <p class="muted small">Load reports from a backup: v1's "Download all assessment data (JSON)" file, or a backup (.tar) from this page. Reports already here are left as they are, so importing twice is safe.</p>
+    <form id="importForm" class="row">
+      <input class="file" type="file" id="importFile" accept=".json,.tar,application/json,application/x-tar" required aria-label="Backup file">
+      <button class="btn primary" type="submit" id="importButton">Import</button>
+    </form>
+    <div class="status" id="importStatus" role="status"></div>
+  </section>
+</main>
+</body>
+</html>

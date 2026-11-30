@@ -12,23 +12,24 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "tsc -b packages/core apps/server && vite build apps/web",
-    "check": "tsc -b packages/core apps/server && tsc -p apps/web && tsc -p tsconfig.test.json",
+    "build": "tsc -b packages/core apps/server",
+    "start": "node --disable-warning=ExperimentalWarning apps/server/dist/main.js",
+    "check": "tsc -b packages/core apps/server && tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:v1-server": "npm run build && node --test tests/v1-server/tests/server.test.mjs",
     "test:e2e": "npm run build && playwright test",
     "test:all": "npm run lint && npm run check && npm test && npm run test:v1-server && npm run test:e2e",
-    "dev:server": "tsx watch --conditions=source apps/server/src/main.ts",
-    "dev:web": "vite apps/web",
-    "test:v1-server": "npm run build && node --test tests/v1-server/tests/server.test.mjs"
+    "dev:server": "tsx watch --disable-warning=ExperimentalWarning --conditions=source apps/server/src/main.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "1.63.0",
     "@types/node": "^22.20.7",
     "eslint": "^10.15.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
+    "jspdf": "^2.5.1",
+    "jspdf-autotable": "^3.8.2",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",

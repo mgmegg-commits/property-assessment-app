@@ -1,54 +1,49 @@
 /**
  * v1's createApp(config, { claude, log }), backed by the v2 server, so v1's
  * own tests/server.test.mjs (copied unchanged by scripts/refresh-v1.sh) runs
- * against v2. Each app gets a fresh PostgreSQL database on the test server
- * (TEST_DATABASE_URL, or ./scripts/test-db.sh), dropped when its server closes.
+ * against v2. Each app gets its own SQLite database in the test's data folder.
+ *
+ * v1 signs in with a password alone; v2 also needs a username. This adapter
+ * (and only this adapter) adds the test username to v1's sign-in requests.
  *
  * Uses the built server (npm run build first): npm run test:v1-server.
  */
-import { randomUUID } from "node:crypto";
-import pg from "pg";
+import http from "node:http";
+import express from "express";
 import { buildApp } from "../../../apps/server/dist/app.js";
-import { migrate, readMigrations } from "../../../apps/server/dist/migrate.js";
+import { openDatabase } from "../../../apps/server/dist/db.js";
+import { migrate } from "../../../apps/server/dist/migrate.js";
 
-const ADMIN_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:55432/postgres";
-
-async function admin(sql) {
-  const client = new pg.Client({ connectionString: ADMIN_URL });
-  await client.connect();
-  try { await client.query(sql); } finally { await client.end(); }
-}
+const USERNAME = "v1-tests";
 
 export async function createApp(config, { claude = null, log = console } = {}) {
-  const name = `crb_v1test_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  await admin(`CREATE DATABASE ${name}`);
-  const url = new URL(ADMIN_URL);
-  url.pathname = `/${name}`;
-  const pool = new pg.Pool({ connectionString: url.toString(), allowExitOnIdle: true });
-  await migrate(pool, await readMigrations());
-
-  const app = await buildApp({
+  const db = openDatabase(config.dataDir);
+  migrate(db);
+  const app = buildApp({
     config: {
       env: "production",
-      webDist: config.dataDir, // no web app pages needed
+      username: USERNAME,
       password: config.password,
-      sessionSecret: config.sessionSecret,
+      // v2 needs at least 16 characters; v1's tests use a short one.
+      sessionSecret: String(config.sessionSecret).padEnd(16, "-"),
       secureCookies: false,
       dataDir: config.dataDir,
       draftModel: config.draftModel,
       trainingExamples: config.trainingExamples,
       claudeConfigured: config.claudeConfigured,
-      publicUrl: "",
-      timeZone: "America/Chicago",
     },
-    pool,
+    db,
     version: "v1-tests",
     claude,
-    logger: false,
+    log: { error: (...args) => log.error?.(...args), warn: () => {}, info: () => {}, debug: () => {} },
   });
-  await app.ready();
-  app.server.on("close", () => {
-    pool.end().then(() => admin(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)).catch((e) => log.error?.(e));
+  const outer = express();
+  outer.post("/api/login", express.json(), (request, _response, next) => {
+    request.body = { ...request.body, username: USERNAME };
+    next();
   });
-  return { server: app.server, app };
+  outer.use(app);
+  const server = http.createServer(outer);
+  server.on("close", () => db.close());
+  return { server, app };
 }
