@@ -5,15 +5,21 @@
  *   GET /                 v1's front end (apps/v1-web), served unchanged, plus one script tag
  *   GET /app/…            public: the app's own scripts and styles (no data in them)
  *   /api/session, /api/login, /api/logout   public: sign-in
+ *   /api/…                v1's API (v1api.ts): reports, settings, documents, drafting
  *
  * Everything else needs the sign-in cookie.
  */
-import express, { type ErrorRequestHandler, type Express, type NextFunction, type Request, type Response } from "express";
+import express, { type ErrorRequestHandler, type Express, type Request, type Response } from "express";
 import { createAuth } from "./auth.js";
+import type { ClaudeClient } from "./claude.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { silentLog, type Log } from "./log.js";
+import { DraftingService } from "./drafting.js";
+import { HttpError } from "./http.js";
 import { securityHeaders } from "./security.js";
+import { Storage } from "./storage.js";
+import { v1Api } from "./v1api.js";
 import type { V1Page } from "./v1page.js";
 
 export const PUBLIC_DIR = new URL("../public/", import.meta.url).pathname;
@@ -26,24 +32,12 @@ export interface AppOptions {
   version: string;
   /** v1's front end, served at "/". */
   v1Page?: V1Page | null;
+  /** The Claude client (a fake in tests); created from ANTHROPIC_API_KEY when first needed otherwise. */
+  claude?: ClaudeClient | null;
   log?: Log;
 }
 
-export class HttpError extends Error {
-  constructor(readonly statusCode: number, message: string) {
-    super(message);
-  }
-}
-
-/** Wraps an async route so a thrown error reaches the error handler. */
-export const handle = (fn: (request: Request, response: Response) => unknown) =>
-  (request: Request, response: Response, next: NextFunction) => {
-    Promise.resolve(fn(request, response)).then((result) => {
-      if (result !== undefined && !response.headersSent) response.json(result);
-    }, next);
-  };
-
-export function buildApp({ config, db, version, v1Page = null, log = silentLog }: AppOptions): Express {
+export function buildApp({ config, db, version, v1Page = null, claude = null, log = silentLog }: AppOptions): Express {
   const app = express();
   app.disable("x-powered-by");
   // Render (and Caddy on a Mac) sit in front of the app and pass on the visitor's address.
@@ -52,6 +46,10 @@ export function buildApp({ config, db, version, v1Page = null, log = silentLog }
 
   const auth = createAuth(config);
   const json = express.json({ limit: "4mb" });
+  const storage = new Storage(db, config.dataDir);
+  const drafting = new DraftingService(storage, claude, config, log);
+  // A restart leaves running drafts unfinished; say so instead of spinning forever.
+  drafting.failInterruptedJobs();
 
   /* ---------- Public ---------- */
   app.get("/health", (_request, response) => {
@@ -99,6 +97,8 @@ export function buildApp({ config, db, version, v1Page = null, log = silentLog }
     response.status(401).json({ error: "Sign in first." });
   });
 
+  app.use(v1Api({ storage, drafting }));
+
   app.use((_request, response) => { response.status(404).json({ error: "Not found." }); });
 
   const onError: ErrorRequestHandler = (error: Error & { statusCode?: number; status?: number; type?: string }, request, response, _next) => {
@@ -107,9 +107,11 @@ export function buildApp({ config, db, version, v1Page = null, log = silentLog }
     let message = error.message;
     if (error.type === "entity.parse.failed") message = "The request body isn't valid JSON.";
     if (error.type === "entity.too.large") message = "That upload is too large.";
-    if (status >= 500) log.error(`${request.method} ${request.path} failed`, error);
+    // An error the app meant (HttpError, or any 4xx) is explained; anything else is logged and kept vague.
+    const meant = error instanceof HttpError || status < 500;
+    if (!meant) log.error(`${request.method} ${request.path} failed`, error);
     if (response.headersSent) return response.end();
-    response.status(status).json({ error: status >= 500 ? "Something went wrong on the website." : message });
+    response.status(status).json({ error: meant ? message : "Something went wrong on the website." });
   };
   app.use(onError);
 
