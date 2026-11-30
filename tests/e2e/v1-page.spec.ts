@@ -1,6 +1,7 @@
 /**
  * v1's page, served unchanged, working against v2's server: sign-in with a
- * username, and a report round-tripped through v1's load and save.
+ * username, photos from v1's own screens, and a report round-tripped through
+ * v1's load and save.
  */
 import { expect, test } from "@playwright/test";
 import { PASSWORD, blockCdns, signIn, unique, v1Report, watchForErrors } from "./helpers.js";
@@ -30,6 +31,29 @@ test("sign in with the username and password; the username is remembered on this
   await page.context().clearCookies();
   await page.reload();
   await expect(page.locator("#crbUsername")).toHaveValue("Cecil");
+  expect(errors).toEqual([]);
+});
+
+test("photos added in v1's screens are stored, attached to findings, and served", async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith("desktop"), "one browser size is enough for v1's own screens");
+  test.setTimeout(120_000);
+  const errors = watchForErrors(page);
+  await signIn(page.request);
+  await page.goto("/");
+  // v1's test tools build a report from its test photos, uploading each one.
+  await page.click('[data-act="testNewAssessment"]');
+  await page.waitForURL(/#a-[a-z0-9]+-review/, { timeout: 60_000 });
+  const id = page.url().match(/#a-([a-z0-9]+)-/)![1]!;
+  await expect(page.locator("#savestate")).toHaveText("Saved", { timeout: 30_000 });
+  const report = await (await page.request.get(`/api/assessments/${id}`)).json();
+  expect(report.photos.length).toBe(12);
+  for (const photo of report.photos) {
+    const file = await page.request.get(`/files/${photo.asset}`);
+    expect(file.status()).toBe(200);
+    expect(file.headers()["content-type"]).toBe("image/jpeg");
+  }
+  // Photos are attached to findings in the report itself (several photos can share a finding; see photos.test.ts).
+  expect(report.photos.some((p: { findings: string[] }) => p.findings.length > 0)).toBe(true);
   expect(errors).toEqual([]);
 });
 

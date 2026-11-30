@@ -4,12 +4,14 @@
  *   report          v1's reports, exactly as v1's page sends them (schema 6)
  *   setting         Branding & settings, one document
  *   doc             transcripts, training examples, versions, version indexes
+ *   file            photos, logos and issued PDFs; the bytes are DATA_DIR/files/<id>
  *   job             drafting jobs
  *
- * Nothing is ever removed: deleting a report hides it.
+ * Nothing is ever removed: deleting a report or a photo hides it.
  */
-import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, mkdirSync } from "node:fs";
+import { rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { now, type Db } from "./db.js";
 
@@ -34,6 +36,20 @@ export const newId = (): string => randomUUID().replace(/-/g, "");
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- v1's documents are opaque JSON to the server */
 export type Json = any;
+
+export interface FileMeta {
+  id: string;
+  contentType: string;
+  bytes: number;
+  sha256: string;
+  createdAt: string;
+  hiddenAt: string | null;
+}
+
+interface FileRow { id: string; content_type: string; bytes: number; sha256: string; created_at: string; hidden_at: string | null }
+const fileMeta = (row: FileRow): FileMeta => ({ id: row.id, contentType: row.content_type, bytes: row.bytes, sha256: row.sha256, createdAt: row.created_at, hiddenAt: row.hidden_at });
+
+export const sha256 = (data: Buffer): string => createHash("sha256").update(data).digest("hex");
 
 const parse = (row: unknown): Json | null => (row ? JSON.parse((row as { doc: string }).doc) : null);
 
@@ -112,6 +128,51 @@ export class Storage {
 
   listDocs(collection: string): Json[] {
     return this.db.prepare("SELECT doc FROM doc WHERE collection = ? ORDER BY id").all(collection).map(parse);
+  }
+
+  /* ---------- Files ---------- */
+
+  filePath(id: string): string {
+    return path.join(this.filesDir, assertId(id));
+  }
+
+  /**
+   * Stores a file's bytes under a new id. They're written to a temporary file
+   * first, so a crash never leaves half a photo, and recorded only once
+   * they're on disk.
+   */
+  async putFile(buffer: Buffer, contentType: string): Promise<string> {
+    const id = newId();
+    const file = this.filePath(id);
+    const temp = `${file}.${process.pid}.tmp`;
+    await writeFile(temp, buffer);
+    await rename(temp, file);
+    this.recordFile({ id, contentType, bytes: buffer.length, sha256: sha256(buffer), createdAt: now(), hiddenAt: null });
+    return id;
+  }
+
+  /** Records a file already on disk at filePath(id) (putFile, or a restored backup). */
+  recordFile(meta: FileMeta): void {
+    this.db.prepare("INSERT INTO file (id, content_type, bytes, sha256, created_at, hidden_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(assertId(meta.id), meta.contentType, meta.bytes, meta.sha256, meta.createdAt, meta.hiddenAt);
+  }
+
+  getFileMeta(id: string): FileMeta | null {
+    const row = this.db.prepare("SELECT * FROM file WHERE id = ?").get(assertId(id)) as FileRow | undefined;
+    return row ? fileMeta(row) : null;
+  }
+
+  listFiles(): FileMeta[] {
+    return (this.db.prepare("SELECT * FROM file ORDER BY created_at, id").all() as unknown as FileRow[]).map(fileMeta);
+  }
+
+  fileStream(id: string) {
+    return createReadStream(this.filePath(id));
+  }
+
+  /** "Delete": the file is hidden, never removed, so older versions of a report still show it. */
+  hideFile(id: string): void {
+    this.db.prepare("UPDATE file SET hidden_at = coalesce(hidden_at, ?) WHERE id = ?").run(now(), assertId(id));
   }
 
   /* ---------- Drafting jobs ---------- */
