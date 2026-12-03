@@ -16,7 +16,7 @@
  *   POST /api/issued/:id/:revision/pdf   saves its PDF (application/pdf), once
  */
 import express, { type Router } from "express";
-import { formatDateShort } from "@crb/core";
+import { V1_SCHEMA_VERSION, formatDateShort, migrateAssessment } from "@crb/core";
 import { now, type Db } from "./db.js";
 import { HttpError, handle } from "./http.js";
 import { MB } from "./v1api.js";
@@ -50,13 +50,22 @@ const revisionOf = (doc: Json): number => {
   return revision;
 };
 
-/** A save may not change an issued revision; starting a new revision (a higher number) is fine. */
+/**
+ * A save may not change an issued revision; starting a new revision (a higher
+ * number) is fine. v1's page upgrades a report saved in an older shape when it
+ * opens it (schema 6 to 7 adds the walk-through's recordings and notes), so
+ * the same report sent back in the newer shape isn't a change.
+ */
 export function checkNotFrozen(doc: Json, previous: Json | null): void {
   if (!previous || previous.status !== "issued") return;
   const was = revisionOf(previous);
   const next = revisionOf(doc);
   if (next > was) return;
-  if (next < was || reportContent(doc) !== reportContent(previous)) throw new LockedRevision(was);
+  if (next < was) throw new LockedRevision(was);
+  const content = reportContent(doc);
+  if (content === reportContent(previous)) return;
+  if (content === reportContent(migrateAssessment(structuredClone(previous), { to: V1_SCHEMA_VERSION }))) return;
+  throw new LockedRevision(was);
 }
 
 export interface IssuedSummary {

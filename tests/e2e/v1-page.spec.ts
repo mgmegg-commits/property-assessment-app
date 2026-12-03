@@ -79,7 +79,9 @@ test("a report round-trips through v1's load and save with nothing else changed"
   // What v1's page changes on every save, by design: when, which tab, the day's version, and when text was edited.
   const bookkeeping = ["updatedAt", "_by", "versionDay", "textEditedAt"];
   const without = (doc: Record<string, unknown>) => Object.fromEntries(Object.entries(doc).filter(([k]) => !bookkeeping.includes(k)));
-  expect(without(saved)).toEqual(without(original));
-  expect(saved.schema).toBe(6);
+  // v1's page saves the report in its own schema (7): the one change is that its walk photo belongs to recording 1.
+  const upgraded = { ...original, schema: 7, photos: original.photos.map((p: { walkId?: string }) => (p.walkId ? { ...p, recording: 1 } : p)) };
+  expect(without(saved)).toEqual(without(upgraded));
+  expect(saved.schema).toBe(7);
   expect(saved.sections[0].items[0].findings[0].action).toMatchObject({ assignee: "Facility maintenance", due: "2027-03-01" });
 });

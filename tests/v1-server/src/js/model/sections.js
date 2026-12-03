@@ -228,6 +228,22 @@ export function acceptAllDrafted(section) {
 /** A subsection the walk never touched: no rating, notes or findings. It still prints, as its name. */
 export const isNotDiscussed = (item) => !item.rating && !item.notes?.trim() && !item.findings.length;
 
+/** A section nothing was said about: none of its subsections rated, noted or with findings, and no summary. */
+export const isSectionNotDiscussed = (section) => !section.compliance && !section.summary?.trim() && section.items.every(isNotDiscussed);
+
+const SECTION_ADJECTIVES = { env: "building envelope", str: "structural", int: "interior", mep: "MEP", site: "site" };
+
+/**
+ * What a section nothing was said about says, like Cecil's reports: "No
+ * structural issues were observed or reported." Every main section is in the
+ * report, even when the walk didn't touch it.
+ */
+export function noIssuesSentence(section) {
+  const words = SECTION_ADJECTIVES[section.key]
+    || section.title.split(/\s+/).map((w) => (/^[A-Z0-9&]{2,}$/.test(w) ? w : w.toLowerCase())).join(" ");
+  return `No ${words} issues were observed or reported.`;
+}
+
 export const suggestedItems = (a) => a.sections.flatMap((section) => visibleItems(section).filter((i) => i.suggested).map((item) => ({ section, item })));
 
 /* ---------- Merging findings ---------- */

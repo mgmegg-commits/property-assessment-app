@@ -1,4 +1,4 @@
-// Ported from v1 src/js/drafting/prompt.js at 03104a2; the prompt text is v1's word for word.
+// Ported from v1 src/js/drafting/prompt.js at caaa513; the prompt text is v1's word for word.
 /**
  * The drafting prompt. The prototype's draftWithClaude() prompt wasn't available,
  * so this was written from the requirements; adjust the wording here.
@@ -11,8 +11,9 @@
  */
 import { itemRef } from "../model/assessment.js";
 import { RATINGS } from "../model/templates.js";
-import type { Assessment, Phrase } from "../model/types.js";
+import type { Assessment, Phrase, Photo } from "../model/types.js";
 import type { TrainingExample } from "./training.js";
+import { recordingCount, recordingOf } from "../walkthrough/recordings.js";
 
 /** A transcript remark as the prompt shows it. */
 export interface PromptSegment {
@@ -20,6 +21,8 @@ export interface PromptSegment {
   start: number;
   end: number;
   text: string;
+  /** Which voice memo it's from (1, 2, …); none before a walk-through could have several. */
+  recording?: number | null;
 }
 
 export const DRAFTING_RULES = `You draft property condition assessment reports for Cecil Ingram of Cecil Ingram Properties LLC. Cecil walks a property, talks through what he sees, and takes photos as he goes. You receive the timestamped transcript of one walk-through and fill in this report: its issues, the condition of each subsection he talked about, and a summary of each section.
@@ -52,9 +55,11 @@ Sections: one entry for each section he talked about, with a summary of one to t
 
 Write in US English. Return empty lists if the transcript has no observations.`;
 
-const clock = (seconds: number): string => {
+/** "3:07", or "1:12:05" once a walk (with a lunch break) runs past an hour. */
+export const clock = (seconds: number): string => {
   const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 };
 
 /**
@@ -69,8 +74,60 @@ export function templateOutline(assessment: Pick<Assessment, "sections">): strin
     .join("\n");
 }
 
-export const transcriptLines = (segments: PromptSegment[]): string =>
-  segments.map((s) => `[${s.id} ${clock(s.start)}-${clock(s.end)}] ${s.text}`).join("\n");
+/** One line per remark; with several recordings, a line where each one starts. */
+export function transcriptLines(segments: PromptSegment[]): string {
+  const several = recordingCount(segments) > 1;
+  const lines: string[] = [];
+  segments.forEach((s, i) => {
+    if (several && (i === 0 || recordingOf(segments[i - 1]!) !== recordingOf(s))) lines.push(`--- Recording ${recordingOf(s)} starts ---`);
+    lines.push(`[${s.id} ${clock(s.start)}-${clock(s.end)}] ${s.text}`);
+  });
+  return lines.join("\n");
+}
+
+/** What the prompt reads of the report: its list, and for notes, the walk-through and its photos. */
+export type PromptReport = Pick<Assessment, "sections" | "propertyName" | "useType"> & Partial<Pick<Assessment, "walkthrough" | "photos">>;
+
+/**
+ * The walk's photos, labelled P1, P2… in the order taken, with the remark each
+ * was taken during (or after). v1's page labels them the same way when it
+ * applies the draft (v1 src/js/drafting/prompt.js walkPhotoLabels), so the
+ * labels Claude returns name the same photos. Photos taken outside every
+ * recording (overview photos) aren't listed.
+ */
+export function walkPhotoLabels(assessment: Pick<PromptReport, "walkthrough" | "photos">): { label: string; photo: Photo }[] {
+  const walkId = assessment.walkthrough?.walkId;
+  if (!walkId) return [];
+  return (assessment.photos || [])
+    .filter((p) => p.walkId === walkId && p.offsetMs != null)
+    .sort((x, y) => x.offsetMs! - y.offsetMs! || String(x.id).localeCompare(String(y.id)))
+    .map((photo, i) => ({ label: `P${i + 1}`, photo }));
+}
+
+function photoLines(assessment: PromptReport, segments: PromptSegment[]): string {
+  return walkPhotoLabels(assessment).map(({ label, photo }) => {
+    const t = photo.offsetMs! / 1000;
+    const own = segments.filter((s) => recordingOf(s) === (photo.recording || 1));
+    const during = own.find((s) => s.start <= t && t <= s.end);
+    const before = during || own.filter((s) => s.end <= t).at(-1);
+    const where = during ? `during ${during.id}` : before ? `after ${before.id}` : "before anything was said";
+    return `[${label} ${clock(t)}, ${where}]`;
+  }).join("\n");
+}
+
+/** Cecil's own notes for this walk-through, and the photos they may be about. Nothing without notes. */
+function notesBlock(assessment: PromptReport, segments: PromptSegment[]): string {
+  const notes = assessment.walkthrough?.notes?.trim();
+  if (!notes) return "";
+  const photos = photoLines(assessment, segments);
+  return `Cecil's notes for this walk-through. Follow them:
+<notes>
+${notes}
+</notes>${photos ? `
+
+The walk-through's photos, with when each was taken. You can't see the photos. Only when his notes say to leave certain photos out of the report, and the transcript makes clear which photos those are (for example, he reads out a room number as he photographs it), list their labels in excludePhotos; otherwise leave excludePhotos empty.
+${photos}` : ""}`;
+}
 
 const EXAMPLE_TRANSCRIPT_CHARS = 12000;
 
@@ -97,7 +154,8 @@ ${JSON.stringify(example.summaries, null, 1)}
 const OUTPUT_FORMAT = `Answer with JSON only, no other text, in exactly this shape:
 {"issues": [{"sectionId": "env", "subsectionId": "env.roof", "newSubsectionName": "", "title": "...", "description": "...", "location": "...", "recommendation": "...", "priority": "High" | "Medium" | "Low", "sourceSegmentIds": ["s1"]}],
  "subsections": [{"sectionId": "env", "subsectionId": "env.roof", "newSubsectionName": "", "rating": "G" | "F" | "P" | "NA", "note": "...", "sourceSegmentIds": ["s1"]}],
- "sections": [{"sectionId": "env", "summary": "..."}]}`;
+ "sections": [{"sectionId": "env", "summary": "..."}],
+ "excludePhotos": ["P3"]}`;
 
 function examplesBlock(examples: TrainingExample[]): string {
   if (!examples.length) return "";
@@ -114,15 +172,29 @@ function phrasesBlock(phrases: Pick<Phrase, "title" | "text">[] | null | undefin
 ${usable.map((p) => `- ${p.title}: ${p.text.trim()}`).join("\n")}`;
 }
 
+/**
+ * What the transcript's numbers mean. One recording under an hour reads
+ * exactly as before several recordings were possible. (v1 at caaa513 says
+ * "minutes:seconds, or hours:minutes:seconds, from the start of the first
+ * recording" for every walk; v2 keeps the single-recording wording, as asked.)
+ */
+function transcriptKey(segments: PromptSegment[]): string {
+  const times = segments.some((s) => Math.round(s.end) >= 3600) ? "minutes:seconds, or hours:minutes:seconds," : "minutes:seconds";
+  return recordingCount(segments) > 1
+    ? `segment id, start-end as ${times} from the start of the first recording; there are several recordings, with breaks between them`
+    : `segment id, start-end as ${times} from the start of the recording`;
+}
+
 /** The whole prompt for one draft. */
-export function buildDraftPrompt(assessment: Pick<Assessment, "sections" | "propertyName" | "useType">, segments: PromptSegment[], examples: TrainingExample[] = [], phrases: Pick<Phrase, "title" | "text">[] = []): string {
+export function buildDraftPrompt(assessment: PromptReport, segments: PromptSegment[], examples: TrainingExample[] = [], phrases: Pick<Phrase, "title" | "text">[] = []): string {
   return [
     DRAFTING_RULES,
     phrasesBlock(phrases),
     examplesBlock(examples),
     `Property: ${assessment.propertyName || "Unnamed property"}${assessment.useType ? ` (${assessment.useType})` : ""}`,
     `This report's sections and subsections (use these ids):\n${templateOutline(assessment)}`,
-    `Walk-through transcript (segment id, start-end as minutes:seconds from the start of the recording):\n${transcriptLines(segments)}`,
+    notesBlock(assessment, segments),
+    `Walk-through transcript (${transcriptKey(segments)}):\n${transcriptLines(segments)}`,
     OUTPUT_FORMAT,
   ].filter(Boolean).join("\n\n");
 }

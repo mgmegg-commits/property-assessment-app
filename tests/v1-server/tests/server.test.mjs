@@ -122,7 +122,7 @@ test("drafting builds the prompt on the server and returns checked findings", as
   assert.match(request.messages[0].content, /\[s2 0:03-0:07\] Roof drain/);
   assert.match(request.messages[0].content, /\[env\.roof\] Roof/, "the report's own list, with ids");
   const schema = request.output_config.format.schema;
-  assert.deepEqual(Object.keys(schema.properties).sort(), ["issues", "sections", "subsections"], "structured output asks for the whole draft");
+  assert.deepEqual(Object.keys(schema.properties).sort(), ["excludePhotos", "issues", "sections", "subsections"], "structured output asks for the whole draft");
   assert.match(request.messages[0].content, /<example number="1" property="Old job">/);
   assert.match(request.messages[0].content, /- Roof drains: Clear the roof drains and keep them clear\./, "his saved phrase library goes into the prompt");
 });

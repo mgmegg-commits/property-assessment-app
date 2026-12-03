@@ -4,19 +4,21 @@
  * One fixture per schema:
  *   1  tests/fixtures/v1/v1-assessment.json            saved by v1's first version (real)
  *   1  tests/fixtures/v1/documents/assessment-schema-1.json  a full report in schema 1's shape
- *   2-6 tests/fixtures/v1/documents/assessment-schema-N.json
- *   7  tests/fixtures/v2/assessment-schema-7.json      made and issued in v2
+ *   2-7 tests/fixtures/v1/documents/assessment-schema-N.json
+ *   7  tests/fixtures/v2/assessment-schema-7.json      made and issued in v2 before v1 took schema 7
+ *      (it has no walk-through and no assignee or due date, so it reads the same under either numbering)
  * (tests/fixtures/README.md says how each was made.)
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "vitest";
 import {
-  ASSESSMENT_MIGRATIONS, SCHEMA_VERSION, TRANSCRIPT_SCHEMA_VERSION, actionSummary, documentSchema, findItem, listActions, listFindings,
+  ASSESSMENT_MIGRATIONS, SCHEMA_VERSION, TRANSCRIPT_SCHEMA_VERSION, V1_SCHEMA_VERSION, recordingOf, recordingsOf, actionSummary, documentSchema, findItem, listActions, listFindings,
   migrateAssessment, migrateTranscript, newAssessment, newFinding, photosOfFinding, restoredReport, runChecks, defaultSettings, sectionRating,
   standardSentence, type Assessment,
 } from "@crb/core";
 import { migrateAssessmentV1 } from "./v1-reference/migrateAssessment.v1.mjs";
+import { PINNED_V1_SCHEMA, migrateAssessmentPinnedV1 } from "./v1-reference/v1-pinned.mjs";
 
 const FIXTURES = new URL("../../../tests/fixtures/", import.meta.url);
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, FIXTURES), "utf8"));
@@ -32,6 +34,7 @@ const V1_FIXTURES: [schema: number, path: string][] = [
   [4, "v1/documents/assessment-schema-4.json"],
   [5, "v1/documents/assessment-schema-5.json"],
   [6, "v1/documents/assessment-schema-6.json"],
+  [7, "v1/documents/assessment-schema-7.json"],
 ];
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the checks below look at raw JSON */
@@ -79,10 +82,15 @@ function opens(a: Assessment): void {
 }
 
 describe("the steps", () => {
-  test("are numbered 2 to 7 with no gaps, and new reports are saved in the last", () => {
-    assert.deepEqual(ASSESSMENT_MIGRATIONS.map((m) => m.to), [2, 3, 4, 5, 6, 7]);
-    assert.equal(SCHEMA_VERSION, 7);
-    assert.equal(newAssessment({ templateKey: "healthcare" }).schema, 7);
+  test("are numbered 2 to 8 with no gaps, and new reports are saved in the last", () => {
+    assert.deepEqual(ASSESSMENT_MIGRATIONS.map((m) => m.to), [2, 3, 4, 5, 6, 7, 8]);
+    assert.equal(SCHEMA_VERSION, 8);
+    assert.equal(newAssessment({ templateKey: "healthcare" }).schema, 8);
+  });
+
+  test("steps 2 to 7 are v1's, up to the schema of the v1 that v2 serves", () => {
+    assert.equal(V1_SCHEMA_VERSION, 7);
+    assert.equal(PINNED_V1_SCHEMA, V1_SCHEMA_VERSION, "v1's page saves this schema; a newer one needs its step ported first");
   });
 
   test("v1's first version saved no schema number, which counts as 1", () => {
@@ -96,13 +104,17 @@ describe.each(V1_FIXTURES)("a schema %i report (%s)", (schema, path) => {
     assert.equal(documentSchema(read(path)), schema);
   });
 
-  test("steps 2 to 6 give exactly what v1's own upgrade() gives", () => {
+  test("steps 2 to 6 give exactly what v1's own upgrade() gave at 03104a2", () => {
     const v2 = upgrade(read(path), { to: 6 });
     const v1 = migrateAssessmentV1(read(path));
     assert.deepEqual(v2, v1);
   });
 
-  test("upgrades to schema 7 and opens", () => {
+  test("steps 2 to 7 give exactly what the v1 page v2 serves does when it opens it", () => {
+    assert.deepEqual(upgrade(read(path), { to: V1_SCHEMA_VERSION }), migrateAssessmentPinnedV1(read(path)));
+  });
+
+  test("upgrades to schema 8 and opens", () => {
     const a = upgrade(read(path));
     assertCurrentShape(a);
     opens(a);
@@ -140,7 +152,7 @@ describe("what each step does", () => {
     assert.equal(findItem(full, "env.roof")!.item.findings.find((f) => f.id === "f-wear")!.observationOnly, true);
   });
 
-  test("schema 2 → 3: an action's owner becomes its assignee (and then moves to v1FollowUp in 7)", () => {
+  test("schema 2 → 3: an action's owner becomes its assignee (and then moves to v1FollowUp in 8)", () => {
     const a = upgrade(read("v1/documents/assessment-schema-2.json"));
     const tpo = findItem(a, "env.roof")!.item.findings.find((f) => f.id === "f-tpo")!;
     assert.deepEqual(tpo.v1FollowUp, { assignee: "Facility maintenance", due: "2027-03-01" });
@@ -163,8 +175,39 @@ describe("what each step does", () => {
     assert.equal(a.actionOrder, "priority");
   });
 
-  test("schema 6 → 7: assignee and due date leave the report; saved values move to v1FollowUp", () => {
-    const before = read("v1/documents/assessment-schema-6.json");
+  test("schema 6 → 7: an older walk-through becomes one recording with empty notes; its timed photos belong to recording 1", () => {
+    const walkthrough = { walkId: "w1", source: "voice memo", fileName: "Example walk.m4a", startedAt: 1793700100000, durationMs: 15000, photoCount: 2, draftedAt: 1793700200000 };
+    const before = { ...read("v1/documents/assessment-schema-6.json"), walkthrough };
+    before.photos.push({ ...before.photos[5], id: "p-lunch", offsetMs: null, overview: true });
+    const a = upgrade(clone(before), { to: 7 });
+    assert.equal(a.schema, 7);
+    assert.deepEqual(a.walkthrough, { ...walkthrough, recordings: [{ index: 1, fileName: "Example walk.m4a", startedAt: 1793700100000, durationMs: 15000, offsetS: 0 }], notes: "" });
+    assert.deepEqual(a.photos.map((p) => [p.id, p.recording]), [["p1", undefined], ["p2", undefined], ["p3", undefined], ["p4", undefined], ["p5", undefined], ["p6", 1], ["p-lunch", undefined]],
+      "only walk photos with a time in the walk; photos taken outside it stay overview photos");
+    assert.deepEqual(a, migrateAssessmentPinnedV1(clone(before)), "exactly as v1's page upgrades it");
+    // Nothing else changes.
+    const strip = (doc: object) => {
+      const copy = clone(doc) as { schema?: number; walkthrough?: unknown; photos: { recording?: number | null }[] };
+      delete copy.schema; delete copy.walkthrough;
+      for (const p of copy.photos) delete p.recording;
+      return copy;
+    };
+    assert.deepEqual(strip(a), strip(before));
+    // A report without a walk-through gets none.
+    assert.equal("walkthrough" in upgrade(read("v1/documents/assessment-schema-6.json"), { to: 7 }), false);
+  });
+
+  test("a schema 7 report keeps its recordings, notes and photos left out by a draft", () => {
+    const a = upgrade(read("v1/documents/assessment-schema-7.json"));
+    assert.deepEqual(recordingsOf(a.walkthrough).map((r) => [r.index, r.fileName, r.offsetS]), [[1, "Morning walk.m4a", 0], [2, "After lunch.m4a", 7200]]);
+    assert.match(a.walkthrough!.notes, /^Leave photos of room numbers out/);
+    const room = a.photos.find((p) => p.id === "p7")!;
+    assert.deepEqual([room.status, room.excludedByDraft, room.recording], ["excluded", true, 2]);
+    assert.deepEqual(a.photos.find((p) => p.id === "p8")!.offsetMs, null, "taken at lunch");
+  });
+
+  test("schema 7 → 8: assignee and due date leave the report; saved values move to v1FollowUp", () => {
+    const before = upgrade(read("v1/documents/assessment-schema-6.json"), { to: 7 });
     const a = upgrade(clone(before));
     const findings = listFindings(a).map((x) => x.finding);
     assert.deepEqual(findings.filter((f) => f.v1FollowUp).map((f) => [f.id, f.v1FollowUp]), [["f-tpo", { assignee: "Facility maintenance", due: "2027-03-01" }]]);
@@ -199,14 +242,16 @@ describe("what each step does", () => {
   });
 });
 
-describe("a schema 7 report (made and issued in v2)", () => {
-  test("is already current: upgrading changes nothing", () => {
+describe("the report made and issued in v2 when its step 8 was numbered 7", () => {
+  test("upgrading only changes its schema number: it has no walk-through, and no assignee or due date to move", () => {
     const doc = read("v2/assessment-schema-7.json");
-    assert.deepEqual(upgrade(clone(doc)), doc);
-    assertCurrentShape(doc);
-    opens(doc);
-    assert.equal(doc.status, "issued");
-    assert.equal(actionSummary(doc), "2 action items: 1 Required, 1 Recommended");
+    assert.equal(doc.schema, 7);
+    const a = upgrade(clone(doc));
+    assert.deepEqual(a, { ...doc, schema: 8 });
+    assertCurrentShape(a);
+    opens(a);
+    assert.equal(a.status, "issued");
+    assert.equal(actionSummary(a), "2 action items: 1 Required, 1 Recommended");
   });
 
   test("a report from a newer version of the app is left as it is", () => {
@@ -215,7 +260,7 @@ describe("a schema 7 report (made and issued in v2)", () => {
   });
 });
 
-test("restoring an old version upgrades it to schema 7", () => {
+test("restoring an old version upgrades it to schema 8", () => {
   const today = newAssessment({ templateKey: "healthcare" });
   const restored = restoredReport(today, read("v1/documents/assessment-schema-2.json"));
   assertCurrentShape(restored);
@@ -235,6 +280,14 @@ describe("transcripts", () => {
     assert.equal(TRANSCRIPT_SCHEMA_VERSION, 2);
     assert.deepEqual(t.segments.map((s: { leftOut: boolean }) => s.leftOut), [false, false, false]);
     assert.equal(t.segments[0].text, "Roof has storm damage on the west side.");
+  });
+
+  test("remarks saved before several recordings count as recording 1", () => {
+    const old = migrateTranscript(read("v1/documents/transcript.json"));
+    assert.deepEqual(old.segments.map(recordingOf), [1, 1, 1]);
+    const two = migrateTranscript(read("v1/documents/transcript-two-recordings.json"));
+    assert.deepEqual(two.segments.map((s: { id: string; recording: number }) => [s.id, recordingOf(s)]), [["s1", 1], ["s2", 1], ["s3", 2], ["s4", 2]]);
+    assert.deepEqual(two.segments.map((s: { leftOut: boolean }) => s.leftOut), [false, false, false, false]);
   });
 
   test("a remark already left out stays left out, and upgrading twice changes nothing", () => {

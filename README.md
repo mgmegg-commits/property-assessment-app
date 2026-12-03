@@ -18,6 +18,8 @@ The core, on Express and SQLite, deployable to Render. The action tracker (follo
 
 - **Sign-in:** one username and password (`APP_USERNAME`, `APP_PASSWORD`). The username is remembered on each device.
 - **Assessments:** v1's own screens, served exactly as built from a pinned v1 commit: templates, sections, ratings, standard sentences, the Details page, the walk-through and drafting, photo markup and v1's PDF. Create, edit and list.
+- **Upload a walk-through** (v1's screen): one or more voice memos (a second one after lunch is fine), the photos, and **Notes for the draft**. Each recording gets its own start time and timeline; each photo is matched to the recording it was taken during, and photos taken between recordings become overview photos. The server drafts with Claude: the notes are instructions it follows, and it can leave out photos the notes describe (they're set to Exclude, kept in the app). The notes can be changed on the Findings tab before a re-draft.
+- **Every main section is in the report:** one the walk didn't touch prints "No structural issues were observed or reported." (and the like); the summary box shows it as its placeholder.
 - **Photos:** uploaded to the server and attached to findings (one finding, many photos). Deleting hides a photo; the file is never removed.
 - **Issuing:** issuing a revision freezes it (the server refuses changes until a revision is started) and saves its PDF, made with v1's own PDF code.
 - **PDFs & backup** (button on the home page): every issued revision with its PDF; **Download a full backup** (one `.tar` with every report, photo and PDF); **Import** v1's backup file or a v2 backup.
@@ -69,8 +71,8 @@ npm run test:all
 | `npm run check` | Type-checks everything, tests included |
 | `npm run lint` | ESLint |
 | `npm test` | Unit and server tests (Vitest); each test gets its own data folder |
-| `npm run test:v1-server` | v1's own server tests (`tests/v1-server`), run against v2's server |
-| `npm run test:e2e` | Builds, then browser tests at iPhone, iPad and desktop sizes in Chromium and WebKit (Playwright). `PW_BROWSERS=chromium` runs Chromium only |
+| `npm run test:v1-server` | v1's own server tests (`tests/v1-server`), run against v2's server, and v1's walk-through tests (several memos, photo matching, notes for the draft), run on the v1 code the page is built from |
+| `npm run test:e2e` | Builds, then browser tests at iPhone, iPad and desktop sizes in Chromium and WebKit (Playwright). `PW_BROWSERS=chromium` runs Chromium only. The test server answers drafts with a stand-in for Claude (`tests/e2e/serve.ts`) |
 | `./scripts/smoke-stack.sh` | Starts the Docker copy with `./start.sh` in a temporary folder, checks every address, and removes it |
 | `npm run dev:server` | The server with reload |
 
@@ -84,7 +86,7 @@ v1's front end is built from a pinned commit of [`mgmegg-commits/cecil-report-ap
 ./scripts/refresh-v1.sh <commit>
 ```
 
-It also refreshes v1's server tests in `tests/v1-server`. Run `npm run test:all` afterwards.
+It also refreshes v1's server and walk-through tests in `tests/v1-server`. Run `npm run test:all` afterwards. If the new v1 saves a new report schema, port its step to `packages/core` first: a test compares v2's steps with the pinned v1's own.
 
 The server adds one script to v1's page (`apps/server/public/v1-extras.js`): the Username box on the sign-in screen, the **PDFs & backup** button, and saving the PDF when a report is issued.
 
@@ -119,6 +121,6 @@ The server adds one script to v1's page (`apps/server/public/v1-extras.js`): the
 | What | Version kept in | Migrations and their tests |
 | --- | --- | --- |
 | The database | `schema_migrations` | Numbered SQL files in `apps/server/migrations`, applied in order when the app starts, never edited once merged. The app refuses to start against a database changed by a newer version of itself. One test per migration with data in place (`apps/server/test/migrate.test.ts`) |
-| Reports | each report's `schema` | v1's steps 1 to 6 in `packages/core` (`migrations.test.ts`). Reports are stored exactly as v1's page sends them (schema 6); imports bring older ones up to 6, never past it |
-| Transcripts | each transcript's `schema` | `packages/core` |
+| Reports | each report's `schema` | v1's steps 1 to 7 in `packages/core` (`migrations.test.ts`, checked against the pinned v1's own function), and v2's step 8, which is never applied to a stored report. Reports are stored exactly as v1's page sends them (schema 7 since Dec 3, 2026; 7 adds a walk-through's recordings and notes). v1's backup file brings older ones up to 7, never past it; v2's own backup restores them exactly as saved |
+| Transcripts | each transcript's `schema` | `packages/core`. Remarks saved before several recordings have no `recording`, which counts as recording 1 |
 | Backup files | `backupVersion` in `backup.json` (v1's backup file counts as 0) | `readBackup()` in `apps/server/src/backup.ts`; a committed fixture per version (`apps/server/test/backup.test.ts`) |

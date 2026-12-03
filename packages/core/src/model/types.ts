@@ -1,7 +1,7 @@
 /**
  * The assessment document: the report Cecil edits, as one JSON document.
- * The shape is v1's (schema 6, described in v1 src/js/model/assessment.js)
- * plus v2's schema 7: assignee and due date left the report (model/migrations.ts).
+ * The shape is v1's (schema 7, described in v1 src/js/model/assessment.js)
+ * plus v2's schema 8: assignee and due date left the report (model/migrations.ts).
  *
  *   assessment.sections[]                     the report's own list, copied from the standard list when it
  *                                             was made; `key` never changes (model/sections.ts)
@@ -15,6 +15,7 @@
  *                                             `overview` (a general property photo), `order` (position within its group)
  *   finding.sources                           transcript remarks a drafted finding came from
  */
+import type { Recording } from "../walkthrough/recordings.js";
 
 export type RatingCode = "G" | "F" | "P" | "NA";
 export type Rating = RatingCode | "";
@@ -143,9 +144,32 @@ export interface Photo {
   overview?: boolean;
   order?: number;
   addedAt?: number;
-  /** The walk-through it came from, and when in the recording it was taken. */
+  /** The walk-through it came from, the recording it was taken during, and when (ms from the start of the walk's first recording); offsetMs is null for a photo taken outside every recording. */
   walkId?: string;
-  offsetMs?: number;
+  offsetMs?: number | null;
+  recording?: number | null;
+  /** Set to Excluded by a draft, because Cecil's notes for the draft said to leave it out. Cleared when he sets its state himself. */
+  excludedByDraft?: boolean;
+}
+
+/** The walk-through a report was drafted from (schema 7: several recordings, and notes for the draft). */
+export interface Walkthrough {
+  walkId: string;
+  source?: string;
+  recordings: Recording[];
+  /** All recordings' file names, when the first started, and their total length. */
+  fileName?: string;
+  startedAt?: number;
+  durationMs?: number;
+  photoCount?: number;
+  /** Cecil's notes for the draft: instructions Claude follows. */
+  notes: string;
+  draftedAt?: number;
+  issueCount?: number;
+  ratedCount?: number;
+  /** Photos the last draft left out of the report, as the notes asked. */
+  excludedCount?: number;
+  examplesUsed?: number;
 }
 
 export interface Person {
@@ -203,7 +227,7 @@ export interface Assessment {
   copiedFrom?: { id: string; date: string };
   spellCheckedAt?: number;
   textEditedAt?: number;
-  walkthrough?: Record<string, unknown>;
+  walkthrough?: Walkthrough;
 }
 
 /** A standard list as stored in settings: what new reports on a template start with. */

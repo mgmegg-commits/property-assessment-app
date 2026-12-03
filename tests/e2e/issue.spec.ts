@@ -3,8 +3,9 @@
  * with v1's PDF code and saved with the issued report. The PDFs & backup page
  * lists it, at iPhone, iPad and desktop sizes.
  */
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { blockCdns, issueReport, signIn, unique, watchForErrors, widthOverflow } from "./helpers.js";
+import { blockCdns, issueReport, pdfText, signIn, unique, watchForErrors, widthOverflow } from "./helpers.js";
 
 test.beforeEach(async ({ context }) => {
   await blockCdns(context);
@@ -70,6 +71,13 @@ test("PDFs & backup: make the PDF of a revision whose PDF wasn't saved, then dow
   await expect(download).toHaveAttribute("href", `/api/issued/${id}/0/pdf`);
   const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
   expect(file.suggestedFilename()).toMatch(/ Rev 0\.pdf$/);
+  // Every main section is in the report: the two the fixture's walk never touched say so; the others print as they are.
+  const text = pdfText(readFileSync((await file.path())!));
+  // Under its heading (after its rating and sentence, when it has them), before its subsections.
+  expect(text).toMatch(/\nStructure\n(?:.*\n){0,3}No structural issues were observed or reported\.\n2\.1\n/);
+  expect(text).toMatch(/\nMEP Systems\n(?:.*\n){0,3}No MEP issues were observed or reported\.\n4\.1\n/);
+  expect(text).toContain("The envelope is in fair condition.");
+  expect(text).not.toMatch(/No (building envelope|interior|site) issues/);
   // Every screen works at iPhone width.
   const width = await widthOverflow(page);
   expect(width.overflow, width.culprits.join("\n")).toBeLessThanOrEqual(1);

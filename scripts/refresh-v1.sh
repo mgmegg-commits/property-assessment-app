@@ -56,12 +56,18 @@ const version = {
 writeFileSync(`${dir}/VERSION.json`, JSON.stringify(version, null, 2) + "\n");
 NODE
 
-# v1's server tests, run against v2 through tests/v1-server/server/app.js.
+# v1's server tests, run against v2 through tests/v1-server/server/app.js, and
+# v1's walk-through tests (several voice memos, photo matching, notes for the
+# draft), run on the very v1 code the page above was built from.
 rm -rf "$here/tests/v1-server/tests" "$here/tests/v1-server/src"
-mkdir -p "$here/tests/v1-server/tests" "$here/tests/v1-server/src/js/model" "$here/tests/v1-server/src/js/util"
+mkdir -p "$here/tests/v1-server/tests" "$here/tests/v1-server/src/js/"{model,util,walkthrough,drafting}
 cp "$work/v1/tests/server.test.mjs" "$here/tests/v1-server/tests/"
+if [ -f "$work/v1/tests/walkthrough.test.mjs" ]; then cp "$work/v1/tests/walkthrough.test.mjs" "$here/tests/v1-server/tests/"; fi
 cp "$work/v1/src/js/model/"*.js "$here/tests/v1-server/src/js/model/"
 cp "$work/v1/src/js/util/ids.js" "$work/v1/src/js/util/format.js" "$here/tests/v1-server/src/js/util/"
+for f in walkthrough/recordings.js walkthrough/alignment.js drafting/prompt.js drafting/placePhotos.js drafting/applyDraft.js drafting/claudeDraft.js; do
+  if [ -f "$work/v1/src/js/$f" ]; then cp "$work/v1/src/js/$f" "$here/tests/v1-server/src/js/$f"; fi
+done
 printf '%s\n' "$full" > "$here/tests/v1-server/V1_COMMIT"
 
 echo "Done: apps/v1-web and tests/v1-server are from v1 ${full}."

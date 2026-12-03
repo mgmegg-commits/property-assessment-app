@@ -1,0 +1,55 @@
+{
+ "assessmentId": "a-fixture-schema-7",
+ "walkId": "w1",
+ "source": "Voice Memos",
+ "recordings": [
+  {
+   "index": 1,
+   "fileName": "Morning walk.m4a",
+   "startedAt": 1793700100000,
+   "durationMs": 900000,
+   "offsetS": 0
+  },
+  {
+   "index": 2,
+   "fileName": "After lunch.m4a",
+   "startedAt": 1793707300000,
+   "durationMs": 600000,
+   "offsetS": 7200
+  }
+ ],
+ "fileName": "Morning walk.m4a, After lunch.m4a",
+ "startedAt": 1793700100000,
+ "durationMs": 1500000,
+ "segments": [
+  {
+   "id": "s1",
+   "recording": 1,
+   "start": 1,
+   "end": 4,
+   "text": "Roof has storm damage on the west side."
+  },
+  {
+   "id": "s2",
+   "recording": 1,
+   "start": 5,
+   "end": 9,
+   "text": "The pool deck is cracked all along the edge."
+  },
+  {
+   "id": "s3",
+   "recording": 2,
+   "start": 7220,
+   "end": 7224,
+   "text": "Back from lunch. This is room 214."
+  },
+  {
+   "id": "s4",
+   "recording": 2,
+   "start": 7240,
+   "end": 7246,
+   "text": "Parking lot looks good."
+  }
+ ],
+ "createdAt": 1793710900000
+}

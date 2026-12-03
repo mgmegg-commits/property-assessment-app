@@ -555,6 +555,13 @@ main.with-tray.tray-open{padding-bottom:250px}
   .seg.rating button,.order-seg button{padding:8px 10px}
   .modal{padding:14px}
 }
+
+/* Upload a walk-through: several voice memos */
+.memo-row{display:flex;gap:10px;align-items:flex-start}
+.memo-row .grow{display:grid;gap:2px;min-width:0}
+.recording-timing{display:grid;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.recording-timing:last-of-type{border-bottom:0}
+.transcript .rec-break{font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:10px 0 2px}
 </style>
 
 <div id="app"></div>
@@ -1451,6 +1458,12 @@ ${phrase.text}` : phrase.text;
     for (const item of section.items) acceptDrafted(item);
   }
   var isNotDiscussed = (item) => !item.rating && !item.notes?.trim() && !item.findings.length;
+  var isSectionNotDiscussed = (section) => !section.compliance && !section.summary?.trim() && section.items.every(isNotDiscussed);
+  var SECTION_ADJECTIVES = { env: "building envelope", str: "structural", int: "interior", mep: "MEP", site: "site" };
+  function noIssuesSentence(section) {
+    const words = SECTION_ADJECTIVES[section.key] || section.title.split(/\s+/).map((w) => /^[A-Z0-9&]{2,}$/.test(w) ? w : w.toLowerCase()).join(" ");
+    return `No ${words} issues were observed or reported.`;
+  }
   var suggestedItems = (a) => a.sections.flatMap((section) => visibleItems(section).filter((i) => i.suggested).map((item) => ({ section, item })));
   var appendText = (first, more) => {
     return [...new Set([first, ...more].map((t) => t?.trim()).filter(Boolean))].join("\n\n");
@@ -1553,8 +1566,73 @@ ${phrase.text}` : phrase.text;
     return h ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
   }
 
+  // src/js/walkthrough/alignment.js
+  var TOLERANCE_MS = 5e3;
+  function startCandidates(info) {
+    const candidates = [];
+    const add = (start2, source) => {
+      if (Number.isFinite(start2) && start2 > 0) candidates.push({ start: start2, source });
+    };
+    const duration = info.durationMs || 0;
+    add(info.creationDateMs, "the recording's start time");
+    add(info.createdMs, "the recording's creation time");
+    if (duration) add(info.createdMs - duration, "the recording's creation time, read as its end");
+    if (duration) add(info.lastModified - duration, "when the file was last saved, read as the end");
+    add(info.lastModified, "when the file was last saved");
+    return candidates;
+  }
+  function isDuringRecording(takenAt, start2, durationMs) {
+    if (!Number.isFinite(takenAt)) return false;
+    const end = durationMs ? start2 + durationMs : Infinity;
+    return takenAt >= start2 - TOLERANCE_MS && takenAt <= end + TOLERANCE_MS;
+  }
+  var countInside = (photoTimes, start2, durationMs) => photoTimes.filter((t) => isDuringRecording(t, start2, durationMs)).length;
+  function chooseStart(info, photoTimes) {
+    const candidates = startCandidates(info);
+    if (!candidates.length) return null;
+    let best = { ...candidates[0], inside: countInside(photoTimes, candidates[0].start, info.durationMs) };
+    for (const candidate of candidates.slice(1)) {
+      const inside = countInside(photoTimes, candidate.start, info.durationMs);
+      if (inside > best.inside) best = { ...candidate, inside };
+    }
+    return best;
+  }
+
+  // src/js/walkthrough/recordings.js
+  function combineRecordings(memos) {
+    const ordered = memos.slice().sort((x, y) => x.startedAt - y.startedAt);
+    const walkStart = ordered.length ? ordered[0].startedAt : null;
+    const recordings = [];
+    const segments = [];
+    ordered.forEach((memo, i) => {
+      const offsetS = (memo.startedAt - walkStart) / 1e3;
+      recordings.push({ index: i + 1, fileName: memo.fileName, startedAt: memo.startedAt, durationMs: memo.durationMs, offsetS });
+      for (const s of memo.segments) {
+        segments.push({ id: `s${segments.length + 1}`, recording: i + 1, start: round(s.start + offsetS), end: round(s.end + offsetS), text: s.text });
+      }
+    });
+    return { walkStart, recordings, segments };
+  }
+  var round = (seconds) => Math.round(seconds * 100) / 100;
+  function placeInWalk(takenAt, recordings, walkStart) {
+    for (const r of recordings) {
+      if (isDuringRecording(takenAt, r.startedAt, r.durationMs)) {
+        const end = r.startedAt + (r.durationMs || 0);
+        const clamped = r.durationMs ? Math.min(Math.max(takenAt, r.startedAt), end) : Math.max(takenAt, r.startedAt);
+        return { recording: r.index, offsetMs: clamped - walkStart };
+      }
+    }
+    return null;
+  }
+  var recordingOf = (segment) => segment.recording || 1;
+  function recordingsOf(walk) {
+    if (walk?.recordings?.length) return walk.recordings;
+    if (!walk?.startedAt) return [];
+    return [{ index: 1, fileName: walk.fileName || "", startedAt: walk.startedAt, durationMs: walk.durationMs || 0, offsetS: 0 }];
+  }
+
   // src/js/model/assessment.js
-  var SCHEMA_VERSION = 6;
+  var SCHEMA_VERSION = 7;
   function newAssessment({ templateKey, date, propertyName, clientName, preparedBy, copyFrom, standardList: standardList2, priorityScheme: scheme = "hml" }) {
     const template = TEMPLATES[templateKey];
     const now = Date.now();
@@ -1623,7 +1701,7 @@ ${phrase.text}` : phrase.text;
     }
   }
   function migrateAssessment(a) {
-    var _a;
+    var _a, _b, _c;
     if (!a || a.schema >= SCHEMA_VERSION) return a;
     if (!(a.schema >= 2)) upgradeToSchema2(a);
     for (const section of a.sections || []) {
@@ -1641,6 +1719,11 @@ ${phrase.text}` : phrase.text;
     a.priorityScheme ?? (a.priorityScheme = "hml");
     a.actionOrder ?? (a.actionOrder = "priority");
     for (const photo of a.photos || []) photo.alsoIn ?? (photo.alsoIn = []);
+    if (a.walkthrough) {
+      (_b = a.walkthrough).recordings ?? (_b.recordings = recordingsOf(a.walkthrough));
+      (_c = a.walkthrough).notes ?? (_c.notes = "");
+    }
+    for (const photo of a.photos || []) if (photo.walkId && photo.offsetMs != null) photo.recording ?? (photo.recording = 1);
     a.schema = SCHEMA_VERSION;
     return a;
   }
@@ -2683,7 +2766,10 @@ ${phrase.text}` : phrase.text;
         ${group(`${section.title} condition`, html`${segmented(SECTION_RATING_OPTIONS, section.rating || "auto", { act: "setSectionRating", path: `${path}.rating`, className: "rating" })}
           ${section.rating === "auto" ? html`<span class="small muted">${sectionRating(section) ? `Worked out from subsections: ${RATINGS[sectionRating(section)]}` : "Rate subsections and it's worked out from them"}</span>` : ""}`)}
         ${sectionSentence(section) ? html`<div class="sentence under-rating">“${sectionSentence(section)}”</div>` : ""}
-        ${field("Section summary (optional)", textInput(`${path}.summary`, section.summary, { class: isDrafted(section, "summary") ? "is-drafted" : "" }))}
+        ${field("Section summary (optional)", textInput(`${path}.summary`, section.summary, {
+      class: isDrafted(section, "summary") ? "is-drafted" : "",
+      placeholder: isSectionNotDiscussed(section) ? `Prints: ${noIssuesSentence(section)}` : ""
+    }))}
         ${phraseTools(`${path}.summary`)}
       </div>
       ${isDrafted(section, "summary") ? html`<div class="drafted-row">${draftedTag(path, "summary", "summary")}</div>` : ""}`}
@@ -2700,13 +2786,16 @@ ${phrase.text}` : phrase.text;
       <button class="btn sm" data-act="openWalkUpload">${ICONS.upload} Upload a walk-through</button></div>
       <p class="small muted flush">Have a voice memo of the walk, and the photos? Upload them and the findings are drafted for you.</p></section>`;
     }
-    const facts = ["Voice memo", walk.durationMs && formatOffset(walk.durationMs), walk.photoCount != null && plural(walk.photoCount, "photo")].filter(Boolean).join(" \xB7 ");
+    const recordings = recordingsOf(walk);
+    const facts = [recordings.length > 1 ? plural(recordings.length, "voice memo") : "Voice memo", walk.durationMs && formatOffset(walk.durationMs), walk.photoCount != null && plural(walk.photoCount, "photo")].filter(Boolean).join(" \xB7 ");
     const status = walk.draftedAt ? `Drafted ${formatTimestamp(walk.draftedAt)} with ${plural(walk.issueCount ?? 0, "finding")}${walk.examplesUsed ? `, matching ${plural(walk.examplesUsed, "earlier report")}` : ""}. Every drafted field can be edited.` : "Not drafted yet.";
     return html`<section class="panel walk-panel"><div class="row"><h2>Walk-through</h2><span class="small muted">${facts}</span><span class="spacer"></span>
       <button class="btn sm" data-act="showTranscript">Transcript</button>
       ${editable ? html`<button class="btn sm ${walk.draftedAt ? "" : "primary"}" data-act="${walk.draftedAt ? "askRedraft" : "startDraft"}">${walk.draftedAt ? "Re-draft" : "Draft from the transcript"}</button>
         <button class="btn sm ghost" data-act="openWalkUpload">${ICONS.upload} Upload a different walk-through</button>` : ""}</div>
-    <p class="small flush">${status}</p><p class="small muted flush">The transcript stays with the report.</p></section>`;
+    <p class="small flush">${status}${walk.excludedCount ? ` ${plural(walk.excludedCount, "photo")} left out of the report as your notes asked (Excluded; change it in the photo viewer).` : ""}</p>
+    ${editable ? field("Notes for the draft", textArea("walkthrough.notes", walk.notes || "", { rows: 2, placeholder: "e.g. Leave photos of room numbers out of the report, those are only for reference." })) : walk.notes ? html`<p class="small"><b>Notes for the draft:</b> ${walk.notes}</p>` : ""}
+    <p class="small muted flush">The transcript stays with the report.${editable && walk.draftedAt ? " Changed the notes? Re-draft to use them." : ""}</p></section>`;
   }
   function overviewPanel(a) {
     const photos = overviewPhotos(a);
@@ -3322,12 +3411,48 @@ Sections: one entry for each section he talked about, with a summary of one to t
 Write in US English. Return empty lists if the transcript has no observations.`;
   var clock = (seconds) => {
     const s = Math.max(0, Math.round(seconds));
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = String(s % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
   };
   function templateOutline(assessment) {
     return assessment.sections.filter((s) => !s.compliance).map((s) => [`[${s.key}] ${s.title}`, ...s.items.map((item) => `  [${itemRef(s, item)}] ${item.label}${item.hidden ? " (hidden; use only if he talks about it)" : ""}`)].join("\n")).join("\n");
   }
-  var transcriptLines = (segments) => segments.map((s) => `[${s.id} ${clock(s.start)}-${clock(s.end)}] ${s.text}`).join("\n");
+  function transcriptLines(segments) {
+    const several = new Set(segments.map(recordingOf)).size > 1;
+    const lines = [];
+    segments.forEach((s, i) => {
+      if (several && (i === 0 || recordingOf(segments[i - 1]) !== recordingOf(s))) lines.push(`--- Recording ${recordingOf(s)} starts ---`);
+      lines.push(`[${s.id} ${clock(s.start)}-${clock(s.end)}] ${s.text}`);
+    });
+    return lines.join("\n");
+  }
+  function walkPhotoLabels(assessment) {
+    const walkId = assessment.walkthrough?.walkId;
+    if (!walkId) return [];
+    return assessment.photos.filter((p) => p.walkId === walkId && p.offsetMs != null).sort((x, y) => x.offsetMs - y.offsetMs || String(x.id).localeCompare(String(y.id))).map((photo, i) => ({ label: `P${i + 1}`, photo }));
+  }
+  function photoLines(assessment, segments) {
+    return walkPhotoLabels(assessment).map(({ label, photo }) => {
+      const t = photo.offsetMs / 1e3;
+      const own = segments.filter((s) => recordingOf(s) === (photo.recording || 1));
+      const during2 = own.find((s) => s.start <= t && t <= s.end);
+      const before = during2 || own.filter((s) => s.end <= t).at(-1);
+      const where = during2 ? `during ${during2.id}` : before ? `after ${before.id}` : "before anything was said";
+      return `[${label} ${clock(t)}, ${where}]`;
+    }).join("\n");
+  }
+  function notesBlock(assessment, segments) {
+    const notes = assessment.walkthrough?.notes?.trim();
+    if (!notes) return "";
+    const photos = photoLines(assessment, segments);
+    return `Cecil's notes for this walk-through. Follow them:
+<notes>
+${notes}
+</notes>${photos ? `
+
+The walk-through's photos, with when each was taken. You can't see the photos. Only when his notes say to leave certain photos out of the report, and the transcript makes clear which photos those are (for example, he reads out a room number as he photographs it), list their labels in excludePhotos; otherwise leave excludePhotos empty.
+${photos}` : ""}`;
+  }
   var EXAMPLE_TRANSCRIPT_CHARS = 12e3;
   function formatExample(example, n2) {
     let transcript = transcriptLines(example.transcript);
@@ -3352,7 +3477,8 @@ ${JSON.stringify(example.summaries, null, 1)}
   var OUTPUT_FORMAT = `Answer with JSON only, no other text, in exactly this shape:
 {"issues": [{"sectionId": "env", "subsectionId": "env.roof", "newSubsectionName": "", "title": "...", "description": "...", "location": "...", "recommendation": "...", "priority": "High" | "Medium" | "Low", "sourceSegmentIds": ["s1"]}],
  "subsections": [{"sectionId": "env", "subsectionId": "env.roof", "newSubsectionName": "", "rating": "G" | "F" | "P" | "NA", "note": "...", "sourceSegmentIds": ["s1"]}],
- "sections": [{"sectionId": "env", "summary": "..."}]}`;
+ "sections": [{"sectionId": "env", "summary": "..."}],
+ "excludePhotos": ["P3"]}`;
   function examplesBlock(examples) {
     if (!examples.length) return "";
     return `Below are recent reports Cecil finalized: what he said on the walk, then the issues, subsection ratings and notes, and section summaries as he finally wrote them. Match his wording, level of detail, ratings and priorities. Their subsection names may differ from this report's list; always use this report's ids. They are examples only; never copy their content into a new report.
@@ -3373,7 +3499,8 @@ ${usable.map((p) => `- ${p.title}: ${p.text.trim()}`).join("\n")}`;
       `Property: ${assessment.propertyName || "Unnamed property"}${assessment.useType ? ` (${assessment.useType})` : ""}`,
       `This report's sections and subsections (use these ids):
 ${templateOutline(assessment)}`,
-      `Walk-through transcript (segment id, start-end as minutes:seconds from the start of the recording):
+      notesBlock(assessment, segments),
+      `Walk-through transcript (segment id, start-end as minutes:seconds, or hours:minutes:seconds, from the start of the first recording${new Set(segments.map(recordingOf)).size > 1 ? "; there are several recordings, with breaks between them" : ""}):
 ${transcriptLines(segments)}`,
       OUTPUT_FORMAT
     ].filter(Boolean).join("\n\n");
@@ -3436,7 +3563,8 @@ ${transcriptLines(segments)}`,
       sourceSegmentIds: segmentIds(entry?.sourceSegmentIds, known)
     })).filter((entry) => (entry.subsectionId || entry.newSubsectionName) && (entry.rating || entry.note));
     const sections = (Array.isArray(answer?.sections) ? answer.sections : []).map((entry) => ({ sectionId: asText(entry?.sectionId), summary: asText(entry?.summary) })).filter((entry) => entry.sectionId && entry.summary);
-    return { issues: readIssues(answer, segments), subsections, sections };
+    const excludePhotos = [...new Set((Array.isArray(answer?.excludePhotos) ? answer.excludePhotos : []).filter((x) => typeof x === "string" && /^P\d+$/.test(x)))];
+    return { issues: readIssues(answer, segments), subsections, sections, excludePhotos };
   }
   async function draftReport({ assessment, segments, examples, phrases = [], fresh = false }) {
     const sample = typeof window.claude?.use === "function" ? await window.claude.use("sample") : null;
@@ -3478,8 +3606,9 @@ ${transcriptLines(segments)}`,
     const placement2 = /* @__PURE__ */ new Map();
     for (const photo of photos) {
       const t = photo.offsetMs / 1e3;
-      const during = segments.find((s) => s.start <= t && t <= s.end);
-      const before = during || segments.filter((s) => s.end <= t).reduce((latest, s) => !latest || s.end > latest.end ? s : latest, null);
+      const own = segments.filter((s) => recordingOf(s) === (photo.recording || 1));
+      const during2 = own.find((s) => s.start <= t && t <= s.end);
+      const before = during2 || own.filter((s) => s.end <= t).reduce((latest, s) => !latest || s.end > latest.end ? s : latest, null);
       placement2.set(photo.id, before && issueOfSegment.has(before.id) ? issueOfSegment.get(before.id) : null);
     }
     return placement2;
@@ -3541,6 +3670,10 @@ ${transcriptLines(segments)}`,
       photo.findings = photo.findings.filter((id) => !removed.has(id));
       photo.alsoIn = (photo.alsoIn || []).filter((place) => !removed.has(place.slice(8)));
       if (photo.walkId === walkId) Object.assign(photo, { item: null, findings: [], overview: false, alsoIn: [] });
+      if (photo.walkId === walkId && photo.excludedByDraft) {
+        photo.status = "report";
+        delete photo.excludedByDraft;
+      }
     }
     for (const section of a.sections) {
       if (isDrafted(section, "summary")) {
@@ -3562,7 +3695,7 @@ ${transcriptLines(segments)}`,
     return true;
   }
   function applyDraft(a, { draft, segments, placement: placement2, walkId, assignee = "" }) {
-    const { issues, subsections = [], sections = [] } = draft;
+    const { issues, subsections = [], sections = [], excludePhotos = [] } = draft;
     removePreviousDraft(a, walkId);
     const segmentById = new Map(segments.map((s) => [s.id, s]));
     const created = issues.map((issue) => {
@@ -3589,12 +3722,17 @@ ${transcriptLines(segments)}`,
       const section = conditionSections(a).find((s) => s.key === entry.sectionId);
       if (section) fillDrafted(section, "summary", entry.summary);
     }
+    const labelled = new Map(walkPhotoLabels(a).map(({ label, photo }) => [label, photo]));
+    for (const label of excludePhotos) {
+      const photo = labelled.get(label);
+      if (photo && photo.status === "report") Object.assign(photo, { status: "excluded", excludedByDraft: true });
+    }
     for (const photo of a.photos.filter((p) => p.walkId === walkId)) {
       const index = placement2.get(photo.id);
       if (index != null && created[index]) Object.assign(photo, { item: created[index].ref, findings: [created[index].finding.id], overview: false });
       else Object.assign(photo, { item: null, findings: [], overview: true });
     }
-    a.walkthrough = { ...a.walkthrough, draftedAt: Date.now(), issueCount: issues.length, ratedCount: rated };
+    a.walkthrough = { ...a.walkthrough, draftedAt: Date.now(), issueCount: issues.length, ratedCount: rated, excludedCount: excludePhotos.filter((l) => labelled.has(l)).length };
     return a;
   }
 
@@ -4033,7 +4171,8 @@ ${transcriptLines(segments)}`,
     else {
       const usedBy = /* @__PURE__ */ new Map();
       for (const { finding, number } of listFindings(state.current)) for (const s of finding.sources || []) usedBy.set(s.segmentId, number);
-      body = html`<ol class="transcript">${modal.segments.map((s) => html`<li class="${usedBy.has(s.id) ? "used" : ""}">
+      const several = new Set(modal.segments.map(recordingOf)).size > 1;
+      body = html`<ol class="transcript">${modal.segments.map((s, i) => html`${several && (i === 0 || recordingOf(modal.segments[i - 1]) !== recordingOf(s)) ? html`<p class="rec-break small muted">Recording ${recordingOf(s)}</p>` : ""}<li class="${usedBy.has(s.id) ? "used" : ""}">
       <span class="mono stamp">${formatOffset(s.start * 1e3)}</span><span>${s.text}</span>
       ${usedBy.has(s.id) ? html`<span class="pill">Finding ${usedBy.get(s.id)}</span>` : ""}</li>`)}</ol>`;
     }
@@ -4078,54 +4217,17 @@ ${transcriptLines(segments)}`,
     return html`<div class="scrim" data-act="dismissModal">${MODALS[modal.type](modal)}</div>`;
   }
 
-  // src/js/walkthrough/alignment.js
-  var TOLERANCE_MS = 5e3;
-  function startCandidates(info) {
-    const candidates = [];
-    const add = (start2, source) => {
-      if (Number.isFinite(start2) && start2 > 0) candidates.push({ start: start2, source });
-    };
-    const duration = info.durationMs || 0;
-    add(info.creationDateMs, "the recording's start time");
-    add(info.createdMs, "the recording's creation time");
-    if (duration) add(info.createdMs - duration, "the recording's creation time, read as its end");
-    if (duration) add(info.lastModified - duration, "when the file was last saved, read as the end");
-    add(info.lastModified, "when the file was last saved");
-    return candidates;
-  }
-  function isDuringRecording(takenAt, start2, durationMs) {
-    if (!Number.isFinite(takenAt)) return false;
-    const end = durationMs ? start2 + durationMs : Infinity;
-    return takenAt >= start2 - TOLERANCE_MS && takenAt <= end + TOLERANCE_MS;
-  }
-  var countInside = (photoTimes, start2, durationMs) => photoTimes.filter((t) => isDuringRecording(t, start2, durationMs)).length;
-  function chooseStart(info, photoTimes) {
-    const candidates = startCandidates(info);
-    if (!candidates.length) return null;
-    let best = { ...candidates[0], inside: countInside(photoTimes, candidates[0].start, info.durationMs) };
-    for (const candidate of candidates.slice(1)) {
-      const inside = countInside(photoTimes, candidate.start, info.durationMs);
-      if (inside > best.inside) best = { ...candidate, inside };
-    }
-    return best;
-  }
-  function offsetInRecording(takenAt, start2, durationMs) {
-    if (!isDuringRecording(takenAt, start2, durationMs)) return null;
-    const offset = takenAt - start2;
-    return Math.max(0, durationMs ? Math.min(offset, durationMs) : offset);
-  }
-
   // src/js/drafting/transcript.js
   var PAUSE_S = 1.2;
   var MAX_REMARK_S = 25;
   var SENTENCE_END = /[.?!]["')\]]*$/;
-  var round = (seconds) => Math.round(seconds * 100) / 100;
+  var round2 = (seconds) => Math.round(seconds * 100) / 100;
   function segmentWords(words) {
     const segments = [];
     let current = null;
     const close = () => {
       if (!current) return;
-      segments.push({ id: `s${segments.length + 1}`, start: round(current.start), end: round(current.end), text: current.text.trim() });
+      segments.push({ id: `s${segments.length + 1}`, start: round2(current.start), end: round2(current.end), text: current.text.trim() });
       current = null;
     };
     words.forEach((word, i) => {
@@ -4160,153 +4262,6 @@ ${transcriptLines(segments)}`,
     </div>` : ""}
     ${replaces ? html`<p class="small muted flush">This report already has a walk-through. A new one replaces its transcript and draft; findings you added yourself stay.</p>` : ""}`;
   }
-
-  // src/js/views/upload.js
-  function memoPanel(u) {
-    const memo = u.memo;
-    let chosen = "";
-    if (memo?.reading) chosen = html`<p class="muted flush">Reading ${memo.file.name}…</p>`;
-    else if (memo?.error) chosen = html`<p class="error-text flush">${memo.error}</p>`;
-    else if (memo) {
-      chosen = html`<div class="chosen"><b>${memo.file.name}</b>
-      <span class="small muted">${memo.info.durationMs ? formatOffset(memo.info.durationMs) : "length unknown"} · transcript of ${plural(memo.info.words.length, "word")} in ${plural(memo.segments.length, "remark")}</span>
-      <span class="small quote">“${truncate(transcriptText(memo.segments), 220)}”</span></div>`;
-    }
-    return html`<section class="panel"><h2>Voice memo</h2>
-    <p class="small muted flush">Record the walk in Voice Memos, and wait until its transcript appears there. Then tap the memo, Share › Save to Files, and choose it here.</p>
-    ${chosen}
-    <div><label class="btn file-btn">${ICONS.upload} ${memo && !memo.error ? "Choose a different voice memo" : "Choose voice memo"}
-      <input type="file" id="uplMemoIn" accept="audio/*,.m4a" hidden></label></div>
-  </section>`;
-  }
-  function photosPanel(u) {
-    const times = u.photos.map((p) => p.takenAt).filter(Number.isFinite).sort((x, y) => x - y);
-    const undated = u.photos.length - u.photos.filter((p) => p.exact).length;
-    let summary = "";
-    if (u.readingPhotos) summary = html`<p class="muted flush">Reading the photos' times…</p>`;
-    else if (u.photos.length) {
-      summary = html`<div class="chosen"><b>${plural(u.photos.length, "photo")}</b>
-      <span class="small muted">${times.length ? `taken ${formatTimeOfDay(times[0])} \u2013 ${formatTimeOfDay(times[times.length - 1])}` : ""}</span></div>
-      ${undated ? html`<p class="small muted flush">${plural(undated, "photo")} didn't record when ${undated === 1 ? "it was" : "they were"} taken; the file's date is used instead.</p>` : ""}`;
-    }
-    return html`<section class="panel"><h2>Photos</h2>
-    <p class="small muted flush">The photos from the walk. Each one is placed with what you were saying when you took it.</p>
-    ${summary}
-    <div><label class="btn file-btn">${ICONS.upload} ${u.photos.length ? "Choose different photos" : "Choose photos"}
-      <input type="file" id="uplPhotosIn" accept="image/*,.heic,.heif" multiple hidden></label></div>
-  </section>`;
-  }
-  function timeline(u) {
-    const { durationMs } = u.memo.info;
-    if (!durationMs || !u.photos.length) return "";
-    const ticks = u.photos.filter((p) => isDuringRecording(p.takenAt, u.start.ms, durationMs)).map((p) => Math.min(100, Math.max(0, (p.takenAt - u.start.ms) / durationMs * 100)));
-    return html`<div class="timeline" aria-hidden="true">${ticks.map((left) => html`<i style="left:${left.toFixed(2)}%"></i>`)}</div>
-    <div class="row small muted"><span>${formatTimeOfDay(u.start.ms)}</span><span class="spacer"></span><span>${formatTimeOfDay(u.start.ms + durationMs)}</span></div>`;
-  }
-  function timingPanel(u) {
-    if (!u.memo?.info || !u.start) return "";
-    const { durationMs } = u.memo.info;
-    const inside = u.photos.filter((p) => isDuringRecording(p.takenAt, u.start.ms, durationMs)).length;
-    const outside = u.photos.length - inside;
-    let verdict = "";
-    if (u.photos.length && !inside) verdict = html`<p class="error-text flush">None of the photos were taken during the recording. Check the start time, or that these are the right photos.</p>`;
-    else if (u.photos.length) verdict = html`<p class="flush">${inside} of ${plural(u.photos.length, "photo")} ${inside === 1 ? "was" : "were"} taken during the recording.${outside ? ` ${plural(outside, "photo")} outside it will be ${outside === 1 ? "an overview photo" : "overview photos"}.` : ""}</p>`;
-    return html`<section class="panel"><h2>Timing</h2>
-    <div class="row bottom">
-      <label class="f"><span>Recording started</span><input type="datetime-local" step="1" id="uplStart" value="${toLocalInputValue(u.start.ms)}"></label>
-      ${u.start.manual && u.detected ? html`<button class="btn sm" data-act="useDetectedStart">Use the detected time</button>` : ""}
-    </div>
-    <p class="small muted flush">${u.start.manual ? "Set by you." : `Worked out from ${u.start.source}.`}</p>
-    ${timeline(u)}${verdict}
-  </section>`;
-  }
-  function readyToDraft(u) {
-    if (!u.memo?.info || u.readingPhotos || !u.start) return false;
-    return u.assessmentId !== "new" || Boolean((u.newProperty || "").trim());
-  }
-  function chooseScreen(u) {
-    return html`<main class="wrap"><div class="stack narrow">
-    <section class="panel"><h2>Report</h2>${propertyPicker("upl", u)}</section>
-    ${memoPanel(u)}${photosPanel(u)}${timingPanel(u)}
-    <div class="row"><button class="btn primary" data-act="startWalkUpload" ${readyToDraft(u) ? "" : html`disabled`}>${ICONS.upload} Add photos and draft</button>
-      <span class="small muted">${store.isServer ? "Claude drafts the findings from the transcript. It takes a minute or two." : "Claude drafts the findings from the transcript, using your Claude account. It asks your permission the first time."}</span></div>
-  </div></main>`;
-  }
-  function processingScreen(u) {
-    return html`<main class="wrap"><div class="panel narrow-panel">
-    <h1>${u.phase === "failed" ? "The draft didn't finish" : "Drafting your report"}</h1>
-    ${draftSteps(u.step, u.stepDetail)}
-    ${u.phase === "failed" ? html`<p class="error-text">${u.error}</p>
-      <p class="small muted">What's already done is kept. Try again to carry on, or open the report and draft later from its Findings tab.</p>
-      <div class="row"><button class="btn primary" data-act="startWalkUpload">Try again</button>
-        ${u.assessmentId !== "new" ? html`<button class="btn" data-act="openUploadedReport">Open the report</button>` : ""}</div>` : html`<p class="small muted">Keep this page open. Drafting usually takes a minute or two.</p>`}
-  </div></main>`;
-  }
-  function uploadView() {
-    const u = state.walkUpload;
-    const header2 = html`${backButton("leaveWalkUpload", "Back")}
-    <div class="crumb"><b>Upload a walk-through</b><small>Voice memo and photos</small></div>`;
-    return html`${topBar(header2)}${u.phase === "choose" ? chooseScreen(u) : processingScreen(u)}`;
-  }
-
-  // src/js/views/login.js
-  function loginView(error) {
-    return html`<main class="wrap login"><form class="panel" id="loginForm">
-    <div class="brand"><span class="mark">CI</span>Cecil's Report Builder</div>
-    <label class="f"><span>Password</span><input type="password" id="loginPassword" autocomplete="current-password" required></label>
-    ${error ? html`<p class="error-text flush">${error}</p>` : ""}
-    <button class="btn primary" type="submit">Sign in</button>
-  </form></main>`;
-  }
-
-  // src/js/render.js
-  function pageView() {
-    if (state.view === "login") return loginView(state.loginError);
-    if (state.view === "upload" && state.walkUpload) return uploadView();
-    if (state.view === "assessment" && state.current) return assessmentView();
-    if (state.view === "branding") return brandingView();
-    return homeView();
-  }
-  function render() {
-    const active = document.activeElement;
-    const focusId = active?.id;
-    let selection = null;
-    try {
-      selection = [active.selectionStart, active.selectionEnd];
-    } catch {
-    }
-    $("#app").innerHTML = String(pageView());
-    renderModal();
-    const target = focusId && document.getElementById(focusId);
-    if (target && target !== document.activeElement) {
-      target.focus({ preventScroll: true });
-      try {
-        if (selection?.[0] != null) target.setSelectionRange(...selection);
-      } catch {
-      }
-    }
-    hydrateImages();
-    document.dispatchEvent(new Event("rendered"));
-  }
-  function renderModal() {
-    const container = $("#modal");
-    container.innerHTML = String(modalView());
-    hydrateImages(container);
-  }
-  function hydrateImages(root = document) {
-    for (const img of $$("img[data-file]:not([data-ready])", root)) {
-      img.dataset.ready = "1";
-      const id = img.dataset.file;
-      const url = store.fileUrlNow(id);
-      if (url) img.src = url;
-      else store.fileUrl(id).then((u) => {
-        img.src = u;
-      }).catch(() => img.classList.add("missing"));
-    }
-  }
-  document.addEventListener("error", (e) => {
-    if (e.target.tagName === "IMG" && e.target.dataset.file) e.target.classList.add("missing");
-  }, true);
 
   // src/js/router.js
   var ASSESSMENT_HASH = /^a-([a-z0-9]+)-([a-z]+)$/;
@@ -4401,6 +4356,122 @@ ${transcriptLines(segments)}`,
     sheetjs: "https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js",
     heic: "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"
   };
+
+  // src/js/walkthrough/mediaInfo.js
+  var MP4_EPOCH_OFFSET_S = 2082844800;
+  var MAX_MOOV_BYTES = 64 * 1048576;
+  var CONTAINERS = /* @__PURE__ */ new Set(["moov", "trak", "udta", "mdia", "minf", "stbl", "edts", "dinf"]);
+  var decoder = new TextDecoder();
+  var typeAt = (view, offset) => String.fromCharCode(view.getUint8(offset), view.getUint8(offset + 1), view.getUint8(offset + 2), view.getUint8(offset + 3));
+  var text = (view, start2, end) => decoder.decode(new Uint8Array(view.buffer, view.byteOffset + start2, end - start2));
+  async function readView(blob, start2, length) {
+    return new DataView(await blob.slice(start2, start2 + length).arrayBuffer());
+  }
+  async function findTopLevelBox(blob, wanted) {
+    let offset = 0;
+    while (offset + 8 <= blob.size) {
+      const header2 = await readView(blob, offset, 16);
+      let size = header2.getUint32(0);
+      let headerSize = 8;
+      if (size === 1) {
+        size = Number(header2.getBigUint64(8));
+        headerSize = 16;
+      } else if (size === 0) size = blob.size - offset;
+      if (size < headerSize) return null;
+      if (typeAt(header2, 4) === wanted) return { offset, size, headerSize };
+      offset += size;
+    }
+    return null;
+  }
+  function children(view, start2, end) {
+    const boxes = [];
+    let offset = start2;
+    while (offset + 8 <= end) {
+      let size = view.getUint32(offset);
+      let headerSize = 8;
+      if (size === 1) {
+        size = Number(view.getBigUint64(offset + 8));
+        headerSize = 16;
+      } else if (size === 0) size = end - offset;
+      if (size < headerSize || offset + size > end) break;
+      boxes.push({ type: typeAt(view, offset + 4), start: offset + headerSize, end: offset + size });
+      offset += size;
+    }
+    return boxes;
+  }
+  function find(view, box, path) {
+    if (!path.length) return [box];
+    return children(view, box.start, box.end).filter((child) => child.type === path[0] && (path.length === 1 || CONTAINERS.has(child.type))).flatMap((child) => find(view, child, path.slice(1)));
+  }
+  function readMovieHeader(view, box) {
+    const version = view.getUint8(box.start);
+    const p = box.start + 4;
+    if (version === 1) {
+      return { created: Number(view.getBigUint64(p)), timescale: view.getUint32(p + 16), duration: Number(view.getBigUint64(p + 20)) };
+    }
+    return { created: view.getUint32(p), timescale: view.getUint32(p + 8), duration: view.getUint32(p + 12) };
+  }
+  function wordsFromTranscript(json) {
+    const runs = json?.attributedString?.runs;
+    const table = json?.attributedString?.attributeTable || [];
+    if (!Array.isArray(runs)) return [];
+    const words = [];
+    for (let i = 0; i < runs.length; i += 2) {
+      const value = String(runs[i] ?? "");
+      const range = table[runs[i + 1]]?.timeRange;
+      const previousEnd = words.length ? words[words.length - 1].end : 0;
+      const [start2, end] = Array.isArray(range) ? range.map(Number) : [previousEnd, previousEnd];
+      if (value.trim()) words.push({ text: value, start: start2, end });
+    }
+    return words;
+  }
+  function readTranscript(view, moov) {
+    for (const box of find(view, moov, ["trak", "udta", "tsrp"])) {
+      try {
+        const words = wordsFromTranscript(JSON.parse(text(view, box.start, box.end)));
+        if (words.length) return words;
+      } catch {
+      }
+    }
+    return [];
+  }
+  function readDateText(view, moov) {
+    const [box] = find(view, moov, ["udta", "date"]);
+    if (!box) return null;
+    const ms = Date.parse(text(view, box.start, box.end).replace(/\0+$/, "").trim());
+    return Number.isNaN(ms) ? null : ms;
+  }
+  async function readVoiceMemo(blob) {
+    const top = await findTopLevelBox(blob, "moov");
+    if (!top || top.size > MAX_MOOV_BYTES) return null;
+    const view = await readView(blob, top.offset, top.size);
+    const moov = { start: top.headerSize, end: top.size };
+    const [mvhd] = find(view, moov, ["mvhd"]);
+    const header2 = mvhd ? readMovieHeader(view, mvhd) : null;
+    return {
+      durationMs: header2?.timescale ? Math.round(header2.duration / header2.timescale * 1e3) : null,
+      createdMs: header2?.created ? (header2.created - MP4_EPOCH_OFFSET_S) * 1e3 : null,
+      creationDateMs: readDateText(view, moov),
+      words: readTranscript(view, moov)
+    };
+  }
+  var AUDIO_EXTENSIONS = /\.(m4a|mp4|aac)$/i;
+  async function describeVoiceMemo(file) {
+    if (!AUDIO_EXTENSIONS.test(file.name) && !/^audio\//.test(file.type)) {
+      return { error: "That isn't a voice memo. Choose the .m4a file saved from Voice Memos." };
+    }
+    let memo = null;
+    try {
+      memo = await readVoiceMemo(file);
+    } catch {
+      memo = null;
+    }
+    if (!memo) return { error: "This file couldn't be read as a voice memo. Choose the .m4a file saved from Voice Memos." };
+    if (!memo.words.length) {
+      return { error: "This voice memo doesn't include a transcript yet. Open it in Voice Memos and wait until its transcript appears, then save it to Files again and choose it here." };
+    }
+    return { ...memo, lastModified: file.lastModified || null };
+  }
 
   // src/js/photos/intake.js
   var REPORT_MAX_PX = 2048;
@@ -4605,6 +4676,366 @@ ${transcriptLines(segments)}`,
     }
   }
 
+  // src/js/walkthrough/importPhotos.js
+  async function importWalkPhotos({ photos, walkId, recordings, walkStart }, onProgress) {
+    const a = state.current;
+    const failed = [];
+    const place = (photo) => {
+      const spot = placeInWalk(photo.takenAt, recordings, walkStart);
+      Object.assign(photo, { walkId, offsetMs: spot?.offsetMs ?? null, recording: spot?.recording ?? null, overview: !spot });
+    };
+    for (const [i, entry] of photos.entries()) {
+      const existing = a.photos.find((p) => p.sig === fileSignature(entry.file));
+      if (existing) place(existing);
+      else {
+        try {
+          const photo = await importPhotoFile(entry.file);
+          place(photo);
+          attachPhoto(a.id, photo);
+        } catch (e) {
+          failed.push(`${entry.file.name}: ${describeUploadError(e)}`);
+        }
+      }
+      onProgress(i + 1, photos.length);
+    }
+    markDirty();
+    return failed;
+  }
+
+  // src/js/actions/uploadActions.js
+  var upload = () => state.walkUpload;
+  function openWalkUpload() {
+    const open = state.current && state.current.status !== "issued" ? state.current.id : "new";
+    state.walkUpload = {
+      phase: "choose",
+      assessmentId: open,
+      newProperty: "",
+      templateKey: "healthcare",
+      memos: [],
+      photos: [],
+      readingPhotos: false,
+      notes: "",
+      walkId: null,
+      step: "photos",
+      stepDetail: "",
+      error: null
+    };
+    showUpload();
+  }
+  async function openOrCreateAssessment({ assessmentId, newProperty, templateKey }) {
+    if (assessmentId !== "new") {
+      const saved = state.list.find((a2) => a2.id === assessmentId);
+      if (state.current?.id !== saved.id) state.current = migrateAssessment(deepClone(saved));
+      return state.current;
+    }
+    const name = (newProperty || "").trim();
+    if (!name) throw new Error("Name the property first.");
+    const a = newAssessment({ templateKey, propertyName: name, preparedBy: state.settings.preparedBy, standardList: standardList(state.settings, templateKey), priorityScheme: state.settings.defaultPriorityScheme });
+    state.list.push(a);
+    state.current = deepClone(a);
+    resetPhotoView(a);
+    markDirty();
+    await saveNow();
+    return state.current;
+  }
+  var readMemos = (u) => u.memos.filter((m) => m.info && m.start).sort((x, y) => x.start.ms - y.start.ms);
+  function updateStarts() {
+    const u = upload();
+    const photoTimes = u.photos.map((p) => p.takenAt);
+    for (const memo of u.memos.filter((m) => m.info)) {
+      const best = chooseStart(memo.info, photoTimes);
+      memo.detected = best;
+      if (memo.start?.manual) continue;
+      if (best) memo.start = { ms: best.start, source: best.source, manual: false };
+      else if (photoTimes.length) memo.start = { ms: Math.min(...photoTimes), source: "the first photo (the voice memo doesn't say when it started)", manual: false };
+      else memo.start = { ms: Date.now(), source: "nothing: the voice memo doesn't say when it started. Set it here", manual: false };
+    }
+  }
+  async function chooseVoiceMemos(files) {
+    const u = upload();
+    const added = files.map((file) => ({ id: uid("m"), file, reading: true }));
+    if (!added.length) return;
+    u.memos.push(...added);
+    u.walkId = null;
+    render();
+    await Promise.all(added.map(async (memo) => {
+      const info = await describeVoiceMemo(memo.file);
+      Object.assign(memo, { reading: false }, info.error ? { error: info.error } : { info, segments: segmentWords(info.words) });
+    }));
+    updateStarts();
+    render();
+  }
+  async function choosePhotos(files) {
+    const u = upload();
+    const images = files.filter(isImage);
+    if (images.length < files.length) toast(`${plural(files.length - images.length, "file")} skipped (not a photo)`);
+    u.readingPhotos = true;
+    render();
+    await loadScript(LIBRARIES.exifr).catch(() => {
+    });
+    u.photos = await Promise.all(images.map(async (file) => {
+      const { takenAt } = await readCameraData(file);
+      return { file, takenAt: takenAt ?? file.lastModified, exact: takenAt != null };
+    }));
+    u.readingPhotos = false;
+    updateStarts();
+    render();
+  }
+  function setUploadStart(memoId, value) {
+    const ms = fromLocalInputValue(value);
+    const memo = upload().memos.find((m) => m.id === memoId);
+    if (ms == null || !memo) return;
+    memo.start = { ms, manual: true };
+    render();
+  }
+  function onStep(step, detail = "") {
+    Object.assign(upload(), { step, stepDetail: detail });
+    render();
+  }
+  async function addAndDraft() {
+    const u = upload();
+    Object.assign(u, { phase: "processing", error: null });
+    setLeaveGuard(() => upload()?.phase === "processing");
+    onStep("photos");
+    try {
+      const a = await openOrCreateAssessment(u);
+      u.assessmentId = a.id;
+      u.walkId || (u.walkId = uid("w"));
+      const { walkStart, recordings, segments } = combineRecordings(readMemos(u).map((m) => ({
+        fileName: m.file.name,
+        startedAt: m.start.ms,
+        durationMs: m.info.durationMs,
+        segments: m.segments
+      })));
+      const notes = (u.notes || "").trim();
+      const transcript = {
+        assessmentId: a.id,
+        walkId: u.walkId,
+        source: "Voice Memos",
+        recordings,
+        fileName: recordings.map((r) => r.fileName).join(", "),
+        startedAt: walkStart,
+        durationMs: recordings.reduce((sum, r) => sum + (r.durationMs || 0), 0),
+        segments,
+        createdAt: Date.now()
+      };
+      await saveTranscript(transcript);
+      a.walkthrough = {
+        walkId: u.walkId,
+        source: "voice memo",
+        recordings,
+        fileName: transcript.fileName,
+        startedAt: walkStart,
+        durationMs: transcript.durationMs,
+        photoCount: u.photos.length,
+        notes
+      };
+      const failed = await importWalkPhotos(
+        { photos: u.photos, walkId: u.walkId, recordings, walkStart },
+        (done, total) => onStep("photos", `${done} of ${total}`)
+      );
+      if (failed.length) toast(`${plural(failed.length, "photo")} couldn't be added: ${failed[0]}`);
+      await saveNow();
+      const count = await draftFromTranscript(a, transcript, { fresh: Boolean(u.retried), onStep });
+      setLeaveGuard(null);
+      state.walkUpload = null;
+      showAssessment(a.id, "findings");
+      toast(`Draft ready: ${plural(count, "finding")}`);
+    } catch (e) {
+      setLeaveGuard(null);
+      Object.assign(u, { phase: "failed", error: e.message || "Something went wrong.", retried: true });
+      render();
+    }
+  }
+  var uploadActions = {
+    openWalkUpload: () => openWalkUpload(),
+    leaveWalkUpload: () => {
+      const backTo = upload()?.assessmentId !== "new" ? upload()?.assessmentId : null;
+      state.walkUpload = null;
+      if (backTo && state.list.some((a) => a.id === backTo)) showAssessment(backTo, state.tab);
+      else showHome();
+    },
+    useDetectedStart: (el) => {
+      const memo = upload().memos.find((m) => m.id === el.dataset.memo);
+      memo.start = { ms: memo.detected.start, source: memo.detected.source, manual: false };
+      render();
+    },
+    removeMemo: (el) => {
+      const u = upload();
+      u.memos = u.memos.filter((m) => m.id !== el.dataset.memo);
+      u.walkId = null;
+      render();
+    },
+    startWalkUpload: () => addAndDraft(),
+    openUploadedReport: () => {
+      const id = upload().assessmentId;
+      state.walkUpload = null;
+      showAssessment(id, "findings");
+    }
+  };
+
+  // src/js/views/upload.js
+  function memoRow(memo, number) {
+    let body;
+    if (memo.reading) body = html`<span class="muted">Reading ${memo.file.name}…</span>`;
+    else if (memo.error) body = html`<b>${memo.file.name}</b><span class="error-text">${memo.error}</span>`;
+    else {
+      body = html`<b>${number ? `Recording ${number}: ` : ""}${memo.file.name}</b>
+      <span class="small muted">${memo.info.durationMs ? formatOffset(memo.info.durationMs) : "length unknown"}${memo.start ? ` \xB7 started ${formatTimeOfDay(memo.start.ms)}` : ""} · transcript of ${plural(memo.info.words.length, "word")} in ${plural(memo.segments.length, "remark")}</span>
+      <span class="small quote">“${truncate(transcriptText(memo.segments), 160)}”</span>`;
+    }
+    return html`<div class="chosen memo-row"><div class="grow">${body}</div>
+    <button type="button" class="btn ghost sm" data-act="removeMemo" data-memo="${memo.id}">Remove</button></div>`;
+  }
+  function memoPanel(u) {
+    const ordered = readMemos(u);
+    const others = u.memos.filter((m) => !ordered.includes(m));
+    return html`<section class="panel"><h2>Voice memos</h2>
+    <p class="small muted flush">Record the walk in Voice Memos, and wait until each transcript appears there. Then tap the memo, Share › Save to Files, and choose it here. Stopped for lunch and started a new recording? Add every memo: each photo is matched to the recording it was taken during.</p>
+    ${ordered.map((memo, i) => memoRow(memo, ordered.length > 1 ? i + 1 : 0))}${others.map((memo) => memoRow(memo, 0))}
+    <div><label class="btn file-btn">${ICONS.upload} ${u.memos.length ? "Add another voice memo" : "Choose voice memo"}
+      <input type="file" id="uplMemoIn" accept="audio/*,.m4a" multiple hidden></label></div>
+  </section>`;
+  }
+  function photosPanel(u) {
+    const times = u.photos.map((p) => p.takenAt).filter(Number.isFinite).sort((x, y) => x - y);
+    const undated = u.photos.length - u.photos.filter((p) => p.exact).length;
+    let summary = "";
+    if (u.readingPhotos) summary = html`<p class="muted flush">Reading the photos' times…</p>`;
+    else if (u.photos.length) {
+      summary = html`<div class="chosen"><b>${plural(u.photos.length, "photo")}</b>
+      <span class="small muted">${times.length ? `taken ${formatTimeOfDay(times[0])} \u2013 ${formatTimeOfDay(times[times.length - 1])}` : ""}</span></div>
+      ${undated ? html`<p class="small muted flush">${plural(undated, "photo")} didn't record when ${undated === 1 ? "it was" : "they were"} taken; the file's date is used instead.</p>` : ""}`;
+    }
+    return html`<section class="panel"><h2>Photos</h2>
+    <p class="small muted flush">The photos from the walk. Each one is placed with what you were saying when you took it.</p>
+    ${summary}
+    <div><label class="btn file-btn">${ICONS.upload} ${u.photos.length ? "Choose different photos" : "Choose photos"}
+      <input type="file" id="uplPhotosIn" accept="image/*,.heic,.heif" multiple hidden></label></div>
+  </section>`;
+  }
+  function timeline(u, memo) {
+    const { durationMs } = memo.info;
+    if (!durationMs || !u.photos.length) return "";
+    const ticks = u.photos.filter((p) => isDuringRecording(p.takenAt, memo.start.ms, durationMs)).map((p) => Math.min(100, Math.max(0, (p.takenAt - memo.start.ms) / durationMs * 100)));
+    return html`<div class="timeline" aria-hidden="true">${ticks.map((left) => html`<i style="left:${left.toFixed(2)}%"></i>`)}</div>
+    <div class="row small muted"><span>${formatTimeOfDay(memo.start.ms)}</span><span class="spacer"></span><span>${formatTimeOfDay(memo.start.ms + durationMs)}</span></div>`;
+  }
+  var during = (p, memo) => isDuringRecording(p.takenAt, memo.start.ms, memo.info.durationMs);
+  function timingPanel(u) {
+    const memos = readMemos(u);
+    if (!memos.length) return "";
+    const inside = u.photos.filter((p) => memos.some((m) => during(p, m))).length;
+    const outside = u.photos.length - inside;
+    let verdict = "";
+    const between = memos.length > 1 ? " (between recordings, or before or after them)" : "";
+    if (u.photos.length && !inside) verdict = html`<p class="error-text flush">None of the photos were taken during ${memos.length > 1 ? "a recording" : "the recording"}. Check the start ${memos.length > 1 ? "times" : "time"}, or that these are the right photos.</p>`;
+    else if (u.photos.length) verdict = html`<p class="flush">${inside} of ${plural(u.photos.length, "photo")} ${inside === 1 ? "was" : "were"} taken during ${memos.length > 1 ? "a recording" : "the recording"}.${outside ? ` ${plural(outside, "photo")} taken outside${between} will be ${outside === 1 ? "an overview photo" : "overview photos"}.` : ""}</p>`;
+    return html`<section class="panel"><h2>Timing</h2>
+    ${memos.map((memo, i) => html`<div class="recording-timing">
+      <div class="row bottom">
+        <label class="f"><span>${memos.length > 1 ? `Recording ${i + 1} started` : "Recording started"}</span><input type="datetime-local" step="1" id="uplStart-${i + 1}" data-memo-start="${memo.id}" value="${toLocalInputValue(memo.start.ms)}"></label>
+        ${memo.start.manual && memo.detected ? html`<button class="btn sm" data-act="useDetectedStart" data-memo="${memo.id}">Use the detected time</button>` : ""}
+      </div>
+      <p class="small muted flush">${memo.start.manual ? "Set by you." : `Worked out from ${memo.start.source}.`}${memos.length > 1 ? ` ${plural(u.photos.filter((p) => during(p, memo)).length, "photo")} during it.` : ""}</p>
+      ${timeline(u, memo)}</div>`)}
+    ${verdict}
+  </section>`;
+  }
+  function notesPanel(u) {
+    return html`<section class="panel"><h2>Notes for the draft</h2>
+    <p class="small muted flush">Anything Claude should know when it drafts this report, e.g. "Leave photos of room numbers out of the report, those are only for reference." You can change these later on the Findings tab and re-draft.</p>
+    <textarea id="uplNotes" rows="3" placeholder="Optional">${u.notes || ""}</textarea>
+  </section>`;
+  }
+  function readyToDraft(u) {
+    if (!u.memos.length || u.memos.some((m) => m.reading) || !readMemos(u).length || u.readingPhotos) return false;
+    return u.assessmentId !== "new" || Boolean((u.newProperty || "").trim());
+  }
+  function chooseScreen(u) {
+    return html`<main class="wrap"><div class="stack narrow">
+    <section class="panel"><h2>Report</h2>${propertyPicker("upl", u)}</section>
+    ${memoPanel(u)}${photosPanel(u)}${timingPanel(u)}${notesPanel(u)}
+    <div class="row"><button class="btn primary" data-act="startWalkUpload" ${readyToDraft(u) ? "" : html`disabled`}>${ICONS.upload} Add photos and draft</button>
+      <span class="small muted">${store.isServer ? "Claude drafts the findings from the transcript. It takes a minute or two." : "Claude drafts the findings from the transcript, using your Claude account. It asks your permission the first time."}</span></div>
+  </div></main>`;
+  }
+  function processingScreen(u) {
+    return html`<main class="wrap"><div class="panel narrow-panel">
+    <h1>${u.phase === "failed" ? "The draft didn't finish" : "Drafting your report"}</h1>
+    ${draftSteps(u.step, u.stepDetail)}
+    ${u.phase === "failed" ? html`<p class="error-text">${u.error}</p>
+      <p class="small muted">What's already done is kept. Try again to carry on, or open the report and draft later from its Findings tab.</p>
+      <div class="row"><button class="btn primary" data-act="startWalkUpload">Try again</button>
+        ${u.assessmentId !== "new" ? html`<button class="btn" data-act="openUploadedReport">Open the report</button>` : ""}</div>` : html`<p class="small muted">Keep this page open. Drafting usually takes a minute or two.</p>`}
+  </div></main>`;
+  }
+  function uploadView() {
+    const u = state.walkUpload;
+    const header2 = html`${backButton("leaveWalkUpload", "Back")}
+    <div class="crumb"><b>Upload a walk-through</b><small>Voice memos and photos</small></div>`;
+    return html`${topBar(header2)}${u.phase === "choose" ? chooseScreen(u) : processingScreen(u)}`;
+  }
+
+  // src/js/views/login.js
+  function loginView(error) {
+    return html`<main class="wrap login"><form class="panel" id="loginForm">
+    <div class="brand"><span class="mark">CI</span>Cecil's Report Builder</div>
+    <label class="f"><span>Password</span><input type="password" id="loginPassword" autocomplete="current-password" required></label>
+    ${error ? html`<p class="error-text flush">${error}</p>` : ""}
+    <button class="btn primary" type="submit">Sign in</button>
+  </form></main>`;
+  }
+
+  // src/js/render.js
+  function pageView() {
+    if (state.view === "login") return loginView(state.loginError);
+    if (state.view === "upload" && state.walkUpload) return uploadView();
+    if (state.view === "assessment" && state.current) return assessmentView();
+    if (state.view === "branding") return brandingView();
+    return homeView();
+  }
+  function render() {
+    const active = document.activeElement;
+    const focusId = active?.id;
+    let selection = null;
+    try {
+      selection = [active.selectionStart, active.selectionEnd];
+    } catch {
+    }
+    $("#app").innerHTML = String(pageView());
+    renderModal();
+    const target = focusId && document.getElementById(focusId);
+    if (target && target !== document.activeElement) {
+      target.focus({ preventScroll: true });
+      try {
+        if (selection?.[0] != null) target.setSelectionRange(...selection);
+      } catch {
+      }
+    }
+    hydrateImages();
+    document.dispatchEvent(new Event("rendered"));
+  }
+  function renderModal() {
+    const container = $("#modal");
+    container.innerHTML = String(modalView());
+    hydrateImages(container);
+  }
+  function hydrateImages(root = document) {
+    for (const img of $$("img[data-file]:not([data-ready])", root)) {
+      img.dataset.ready = "1";
+      const id = img.dataset.file;
+      const url = store.fileUrlNow(id);
+      if (url) img.src = url;
+      else store.fileUrl(id).then((u) => {
+        img.src = u;
+      }).catch(() => img.classList.add("missing"));
+    }
+  }
+  document.addEventListener("error", (e) => {
+    if (e.target.tagName === "IMG" && e.target.dataset.file) e.target.classList.add("missing");
+  }, true);
+
   // src/js/actions/navigation.js
   function closeModal() {
     state.modal = null;
@@ -4798,7 +5229,10 @@ ${transcriptLines(segments)}`,
     },
     setSelectionStatus: (el) => {
       const status = el.dataset.status;
-      for (const photo of state.current.photos) if (state.selection.has(photo.id)) photo.status = status;
+      for (const photo of state.current.photos) if (state.selection.has(photo.id)) {
+        photo.status = status;
+        delete photo.excludedByDraft;
+      }
       toast(`${plural(state.selection.size, "photo")} marked ${STATUS_WORDS[status]}`);
       state.selection.clear();
       markDirty();
@@ -4900,7 +5334,9 @@ ${transcriptLines(segments)}`,
       }
     },
     setPhotoStatus: (el) => {
-      modalPhoto().status = el.dataset.value;
+      const photo = modalPhoto();
+      photo.status = el.dataset.value;
+      delete photo.excludedByDraft;
       markDirty();
       renderModal();
     },
@@ -5838,7 +6274,7 @@ ${x.finding.location}` : ""}`, x.finding.description]),
       if (rating) layout.badge(RATINGS[rating], RATING_COLORS[rating], PAGE.width - PAGE.margin, layout.y + 14);
       layout.y += 32;
       layout.paragraph(sectionSentence(section), { size: 9.5, style: "italic", color: MUTED, gap: 3 });
-      layout.paragraph(section.summary);
+      layout.paragraph(isSectionNotDiscussed(section) ? noIssuesSentence(section) : section.summary);
       for (const item of visibleItems(section)) {
         const number = itemNumber(si, section, item);
         const notDiscussed = isNotDiscussed(item);
@@ -6487,297 +6923,6 @@ ${x.finding.location}` : ""}`, x.finding.description]),
     }
   };
 
-  // src/js/walkthrough/mediaInfo.js
-  var MP4_EPOCH_OFFSET_S = 2082844800;
-  var MAX_MOOV_BYTES = 64 * 1048576;
-  var CONTAINERS = /* @__PURE__ */ new Set(["moov", "trak", "udta", "mdia", "minf", "stbl", "edts", "dinf"]);
-  var decoder = new TextDecoder();
-  var typeAt = (view, offset) => String.fromCharCode(view.getUint8(offset), view.getUint8(offset + 1), view.getUint8(offset + 2), view.getUint8(offset + 3));
-  var text = (view, start2, end) => decoder.decode(new Uint8Array(view.buffer, view.byteOffset + start2, end - start2));
-  async function readView(blob, start2, length) {
-    return new DataView(await blob.slice(start2, start2 + length).arrayBuffer());
-  }
-  async function findTopLevelBox(blob, wanted) {
-    let offset = 0;
-    while (offset + 8 <= blob.size) {
-      const header2 = await readView(blob, offset, 16);
-      let size = header2.getUint32(0);
-      let headerSize = 8;
-      if (size === 1) {
-        size = Number(header2.getBigUint64(8));
-        headerSize = 16;
-      } else if (size === 0) size = blob.size - offset;
-      if (size < headerSize) return null;
-      if (typeAt(header2, 4) === wanted) return { offset, size, headerSize };
-      offset += size;
-    }
-    return null;
-  }
-  function children(view, start2, end) {
-    const boxes = [];
-    let offset = start2;
-    while (offset + 8 <= end) {
-      let size = view.getUint32(offset);
-      let headerSize = 8;
-      if (size === 1) {
-        size = Number(view.getBigUint64(offset + 8));
-        headerSize = 16;
-      } else if (size === 0) size = end - offset;
-      if (size < headerSize || offset + size > end) break;
-      boxes.push({ type: typeAt(view, offset + 4), start: offset + headerSize, end: offset + size });
-      offset += size;
-    }
-    return boxes;
-  }
-  function find(view, box, path) {
-    if (!path.length) return [box];
-    return children(view, box.start, box.end).filter((child) => child.type === path[0] && (path.length === 1 || CONTAINERS.has(child.type))).flatMap((child) => find(view, child, path.slice(1)));
-  }
-  function readMovieHeader(view, box) {
-    const version = view.getUint8(box.start);
-    const p = box.start + 4;
-    if (version === 1) {
-      return { created: Number(view.getBigUint64(p)), timescale: view.getUint32(p + 16), duration: Number(view.getBigUint64(p + 20)) };
-    }
-    return { created: view.getUint32(p), timescale: view.getUint32(p + 8), duration: view.getUint32(p + 12) };
-  }
-  function wordsFromTranscript(json) {
-    const runs = json?.attributedString?.runs;
-    const table = json?.attributedString?.attributeTable || [];
-    if (!Array.isArray(runs)) return [];
-    const words = [];
-    for (let i = 0; i < runs.length; i += 2) {
-      const value = String(runs[i] ?? "");
-      const range = table[runs[i + 1]]?.timeRange;
-      const previousEnd = words.length ? words[words.length - 1].end : 0;
-      const [start2, end] = Array.isArray(range) ? range.map(Number) : [previousEnd, previousEnd];
-      if (value.trim()) words.push({ text: value, start: start2, end });
-    }
-    return words;
-  }
-  function readTranscript(view, moov) {
-    for (const box of find(view, moov, ["trak", "udta", "tsrp"])) {
-      try {
-        const words = wordsFromTranscript(JSON.parse(text(view, box.start, box.end)));
-        if (words.length) return words;
-      } catch {
-      }
-    }
-    return [];
-  }
-  function readDateText(view, moov) {
-    const [box] = find(view, moov, ["udta", "date"]);
-    if (!box) return null;
-    const ms = Date.parse(text(view, box.start, box.end).replace(/\0+$/, "").trim());
-    return Number.isNaN(ms) ? null : ms;
-  }
-  async function readVoiceMemo(blob) {
-    const top = await findTopLevelBox(blob, "moov");
-    if (!top || top.size > MAX_MOOV_BYTES) return null;
-    const view = await readView(blob, top.offset, top.size);
-    const moov = { start: top.headerSize, end: top.size };
-    const [mvhd] = find(view, moov, ["mvhd"]);
-    const header2 = mvhd ? readMovieHeader(view, mvhd) : null;
-    return {
-      durationMs: header2?.timescale ? Math.round(header2.duration / header2.timescale * 1e3) : null,
-      createdMs: header2?.created ? (header2.created - MP4_EPOCH_OFFSET_S) * 1e3 : null,
-      creationDateMs: readDateText(view, moov),
-      words: readTranscript(view, moov)
-    };
-  }
-  var AUDIO_EXTENSIONS = /\.(m4a|mp4|aac)$/i;
-  async function describeVoiceMemo(file) {
-    if (!AUDIO_EXTENSIONS.test(file.name) && !/^audio\//.test(file.type)) {
-      return { error: "That isn't a voice memo. Choose the .m4a file saved from Voice Memos." };
-    }
-    let memo = null;
-    try {
-      memo = await readVoiceMemo(file);
-    } catch {
-      memo = null;
-    }
-    if (!memo) return { error: "This file couldn't be read as a voice memo. Choose the .m4a file saved from Voice Memos." };
-    if (!memo.words.length) {
-      return { error: "This voice memo doesn't include a transcript yet. Open it in Voice Memos and wait until its transcript appears, then save it to Files again and choose it here." };
-    }
-    return { ...memo, lastModified: file.lastModified || null };
-  }
-
-  // src/js/walkthrough/importPhotos.js
-  async function importWalkPhotos({ photos, walkId, startedAt, durationMs }, onProgress) {
-    const a = state.current;
-    const failed = [];
-    const place = (photo) => {
-      const offsetMs = offsetInRecording(photo.takenAt, startedAt, durationMs);
-      Object.assign(photo, { walkId, offsetMs, overview: offsetMs == null });
-    };
-    for (const [i, entry] of photos.entries()) {
-      const existing = a.photos.find((p) => p.sig === fileSignature(entry.file));
-      if (existing) place(existing);
-      else {
-        try {
-          const photo = await importPhotoFile(entry.file);
-          place(photo);
-          attachPhoto(a.id, photo);
-        } catch (e) {
-          failed.push(`${entry.file.name}: ${describeUploadError(e)}`);
-        }
-      }
-      onProgress(i + 1, photos.length);
-    }
-    markDirty();
-    return failed;
-  }
-
-  // src/js/actions/uploadActions.js
-  var upload = () => state.walkUpload;
-  function openWalkUpload() {
-    const open = state.current && state.current.status !== "issued" ? state.current.id : "new";
-    state.walkUpload = {
-      phase: "choose",
-      assessmentId: open,
-      newProperty: "",
-      templateKey: "healthcare",
-      memo: null,
-      photos: [],
-      readingPhotos: false,
-      start: null,
-      detected: null,
-      walkId: null,
-      step: "photos",
-      stepDetail: "",
-      error: null
-    };
-    showUpload();
-  }
-  async function openOrCreateAssessment({ assessmentId, newProperty, templateKey }) {
-    if (assessmentId !== "new") {
-      const saved = state.list.find((a2) => a2.id === assessmentId);
-      if (state.current?.id !== saved.id) state.current = migrateAssessment(deepClone(saved));
-      return state.current;
-    }
-    const name = (newProperty || "").trim();
-    if (!name) throw new Error("Name the property first.");
-    const a = newAssessment({ templateKey, propertyName: name, preparedBy: state.settings.preparedBy, standardList: standardList(state.settings, templateKey), priorityScheme: state.settings.defaultPriorityScheme });
-    state.list.push(a);
-    state.current = deepClone(a);
-    resetPhotoView(a);
-    markDirty();
-    await saveNow();
-    return state.current;
-  }
-  function updateStart() {
-    const u = upload();
-    if (!u.memo?.info) {
-      u.start = null;
-      return;
-    }
-    const photoTimes = u.photos.map((p) => p.takenAt);
-    const best = chooseStart(u.memo.info, photoTimes);
-    u.detected = best;
-    if (u.start?.manual) return;
-    if (best) u.start = { ms: best.start, source: best.source, manual: false };
-    else if (photoTimes.length) u.start = { ms: Math.min(...photoTimes), source: "the first photo (the voice memo doesn't say when it started)", manual: false };
-    else u.start = { ms: Date.now(), source: "nothing: the voice memo doesn't say when it started. Set it here", manual: false };
-  }
-  async function chooseVoiceMemo(file) {
-    const u = upload();
-    if (!file) return;
-    u.memo = { file, reading: true };
-    render();
-    const info = await describeVoiceMemo(file);
-    u.memo = info.error ? { file, error: info.error } : { file, info, segments: segmentWords(info.words) };
-    u.walkId = null;
-    if (u.start) u.start.manual = false;
-    updateStart();
-    render();
-  }
-  async function choosePhotos(files) {
-    const u = upload();
-    const images = files.filter(isImage);
-    if (images.length < files.length) toast(`${plural(files.length - images.length, "file")} skipped (not a photo)`);
-    u.readingPhotos = true;
-    render();
-    await loadScript(LIBRARIES.exifr).catch(() => {
-    });
-    u.photos = await Promise.all(images.map(async (file) => {
-      const { takenAt } = await readCameraData(file);
-      return { file, takenAt: takenAt ?? file.lastModified, exact: takenAt != null };
-    }));
-    u.readingPhotos = false;
-    updateStart();
-    render();
-  }
-  function setUploadStart(value) {
-    const ms = fromLocalInputValue(value);
-    if (ms == null) return;
-    upload().start = { ms, manual: true };
-    render();
-  }
-  function onStep(step, detail = "") {
-    Object.assign(upload(), { step, stepDetail: detail });
-    render();
-  }
-  async function addAndDraft() {
-    const u = upload();
-    Object.assign(u, { phase: "processing", error: null });
-    setLeaveGuard(() => upload()?.phase === "processing");
-    onStep("photos");
-    try {
-      const a = await openOrCreateAssessment(u);
-      u.assessmentId = a.id;
-      u.walkId || (u.walkId = uid("w"));
-      const { file, info, segments } = u.memo;
-      const transcript = {
-        assessmentId: a.id,
-        walkId: u.walkId,
-        source: "Voice Memos",
-        fileName: file.name,
-        startedAt: u.start.ms,
-        durationMs: info.durationMs,
-        segments,
-        createdAt: Date.now()
-      };
-      await saveTranscript(transcript);
-      a.walkthrough = { walkId: u.walkId, source: "voice memo", fileName: file.name, startedAt: u.start.ms, durationMs: info.durationMs, photoCount: u.photos.length };
-      const failed = await importWalkPhotos(
-        { photos: u.photos, walkId: u.walkId, startedAt: u.start.ms, durationMs: info.durationMs },
-        (done, total) => onStep("photos", `${done} of ${total}`)
-      );
-      if (failed.length) toast(`${plural(failed.length, "photo")} couldn't be added: ${failed[0]}`);
-      await saveNow();
-      const count = await draftFromTranscript(a, transcript, { fresh: Boolean(u.retried), onStep });
-      setLeaveGuard(null);
-      state.walkUpload = null;
-      showAssessment(a.id, "findings");
-      toast(`Draft ready: ${plural(count, "finding")}`);
-    } catch (e) {
-      setLeaveGuard(null);
-      Object.assign(u, { phase: "failed", error: e.message || "Something went wrong.", retried: true });
-      render();
-    }
-  }
-  var uploadActions = {
-    openWalkUpload: () => openWalkUpload(),
-    leaveWalkUpload: () => {
-      const backTo = upload()?.assessmentId !== "new" ? upload()?.assessmentId : null;
-      state.walkUpload = null;
-      if (backTo && state.list.some((a) => a.id === backTo)) showAssessment(backTo, state.tab);
-      else showHome();
-    },
-    useDetectedStart: () => {
-      const u = upload();
-      u.start = { ms: u.detected.start, source: u.detected.source, manual: false };
-      render();
-    },
-    startWalkUpload: () => addAndDraft(),
-    openUploadedReport: () => {
-      const id = upload().assessmentId;
-      state.walkUpload = null;
-      showAssessment(id, "findings");
-    }
-  };
-
   // src/js/actions/sectionSpy.js
   var NARROW = "(max-width: 860px)";
   function update() {
@@ -7143,6 +7288,8 @@ ${x.finding.location}` : ""}`, x.finding.description]),
       state.walkUpload.newProperty = el.value;
       refreshUploadButton();
     }
+    if (el.id === "uplNotes" && state.walkUpload) state.walkUpload.notes = el.value;
+    if (el.dataset.memoStart && event.type === "change") setUploadStart(el.dataset.memoStart, el.value);
     if (el.dataset.std && event.type === "input") return editStandardName(el);
     if (el.dataset.phrase && event.type === "input") return editPhrase(el);
     if (el.id === "phraseSearch" && event.type === "input") return filterPhrases(el);
@@ -7202,14 +7349,13 @@ ${x.finding.location}` : ""}`, x.finding.description]),
       state.walkUpload.templateKey = el.value;
     },
     uplMemoIn: (el) => {
-      chooseVoiceMemo(el.files[0]);
+      chooseVoiceMemos([...el.files]);
       el.value = "";
     },
     uplPhotosIn: (el) => {
       choosePhotos([...el.files]);
       el.value = "";
-    },
-    uplStart: (el) => setUploadStart(el.value)
+    }
   };
   function onChange(event) {
     onFieldChange(event);

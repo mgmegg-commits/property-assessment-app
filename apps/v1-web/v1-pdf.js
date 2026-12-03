@@ -432,6 +432,12 @@
 
   // src/js/model/sections.js
   var isNotDiscussed = (item) => !item.rating && !item.notes?.trim() && !item.findings.length;
+  var isSectionNotDiscussed = (section) => !section.compliance && !section.summary?.trim() && section.items.every(isNotDiscussed);
+  var SECTION_ADJECTIVES = { env: "building envelope", str: "structural", int: "interior", mep: "MEP", site: "site" };
+  function noIssuesSentence(section) {
+    const words = SECTION_ADJECTIVES[section.key] || section.title.split(/\s+/).map((w) => /^[A-Z0-9&]{2,}$/.test(w) ? w : w.toLowerCase()).join(" ");
+    return `No ${words} issues were observed or reported.`;
+  }
 
   // src/js/util/format.js
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -459,7 +465,60 @@
   }
   var plural = (n, word, pluralWord = `${word}s`) => `${n} ${n === 1 ? word : pluralWord}`;
 
+  // src/js/walkthrough/recordings.js
+  function recordingsOf(walk) {
+    if (walk?.recordings?.length) return walk.recordings;
+    if (!walk?.startedAt) return [];
+    return [{ index: 1, fileName: walk.fileName || "", startedAt: walk.startedAt, durationMs: walk.durationMs || 0, offsetS: 0 }];
+  }
+
   // src/js/model/assessment.js
+  var SCHEMA_VERSION = 7;
+  function migrateAssessment(a) {
+    var _a, _b, _c;
+    if (!a || a.schema >= SCHEMA_VERSION) return a;
+    if (!(a.schema >= 2)) upgradeToSchema2(a);
+    for (const section of a.sections || []) {
+      for (const item of section.items) {
+        for (const finding of item.findings) {
+          if (!finding.action) continue;
+          (_a = finding.action).assignee ?? (_a.assignee = finding.action.owner || "");
+          delete finding.action.owner;
+        }
+        if (item.addedByDraft) item.suggested = true;
+        delete item.addedByDraft;
+      }
+    }
+    a.facilityContact ?? (a.facilityContact = "");
+    a.priorityScheme ?? (a.priorityScheme = "hml");
+    a.actionOrder ?? (a.actionOrder = "priority");
+    for (const photo of a.photos || []) photo.alsoIn ?? (photo.alsoIn = []);
+    if (a.walkthrough) {
+      (_b = a.walkthrough).recordings ?? (_b.recordings = recordingsOf(a.walkthrough));
+      (_c = a.walkthrough).notes ?? (_c.notes = "");
+    }
+    for (const photo of a.photos || []) if (photo.walkId && photo.offsetMs != null) photo.recording ?? (photo.recording = 1);
+    a.schema = SCHEMA_VERSION;
+    return a;
+  }
+  function upgradeToSchema2(a) {
+    for (const section of a.sections || []) {
+      section.summary ?? (section.summary = section.narrative || "");
+      delete section.narrative;
+      for (const item of section.items) {
+        item.findings ?? (item.findings = (item.issues || []).map((f) => ({ ...f, observationOnly: Boolean(f.obsOnly) })));
+        item.noMaterialIssues ?? (item.noMaterialIssues = Boolean(item.nmi));
+        delete item.issues;
+        delete item.nmi;
+        item.findings.forEach((f) => delete f.obsOnly);
+      }
+    }
+    for (const photo of a.photos || []) {
+      photo.findings ?? (photo.findings = photo.issues || []);
+      photo.markup ?? (photo.markup = []);
+      delete photo.issues;
+    }
+  }
   var itemRef = (section, item) => `${section.key}.${item.key}`;
   var visibleItems = (section) => section.items.filter((item) => !item.hidden);
   function itemNumber(sectionIndex, section, item) {
@@ -1275,7 +1334,7 @@ ${x.finding.location}` : ""}`, x.finding.description]),
       if (rating) layout.badge(RATINGS[rating], RATING_COLORS[rating], PAGE.width - PAGE.margin, layout.y + 14);
       layout.y += 32;
       layout.paragraph(sectionSentence(section), { size: 9.5, style: "italic", color: MUTED, gap: 3 });
-      layout.paragraph(section.summary);
+      layout.paragraph(isSectionNotDiscussed(section) ? noIssuesSentence(section) : section.summary);
       for (const item of visibleItems(section)) {
         const number = itemNumber(si, section, item);
         const notDiscussed = isNotDiscussed(item);
@@ -1511,12 +1570,16 @@ ${x.finding.location}` : ""}`, x.finding.description]),
 
   // src/crb-pdf-entry.js
   window.crbV1Pdf = {
-    /** Returns { blob, pages }. Settings are filled in with v1's defaults, as v1's page does. */
+    /**
+     * Returns { blob, pages }. Settings are filled in with v1's defaults, and a
+     * report saved in an older shape is upgraded in memory first, as v1's page
+     * does before it prints (a frozen copy itself is never changed).
+     */
     async build(assessment, savedSettings, onProgress = () => {
     }) {
       if (!store.backend) await store.init();
       const settings = { ...defaultSettings(), ...savedSettings || {} };
-      return buildReportPdf(assessment, settings, { includeAppendix: true, onProgress });
+      return buildReportPdf(migrateAssessment(deepClone(assessment)), settings, { includeAppendix: true, onProgress });
     }
   };
 })();

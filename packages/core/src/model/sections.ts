@@ -251,6 +251,29 @@ export function acceptAllDrafted(section: Section): void {
 /** A subsection the walk never touched: no rating, notes or findings. It still prints, as its name. */
 export const isNotDiscussed = (item: Item): boolean => !item.rating && !item.notes?.trim() && !item.findings.length;
 
+/**
+ * A section nothing was said about: none of its subsections rated, noted or
+ * with findings, and no summary. Not the compliance checklist. (v1 at caaa513.)
+ */
+export const isSectionNotDiscussed = (section: Section): boolean =>
+  !section.compliance && !section.summary?.trim() && section.items.every(isNotDiscussed);
+
+const SECTION_ADJECTIVES: Record<string, string> = { env: "building envelope", str: "structural", int: "interior", mep: "MEP", site: "site" };
+
+/**
+ * What a section nothing was said about prints under its heading, like
+ * Cecil's reports: "No structural issues were observed or reported." Every
+ * main section is in the report, even when the walk didn't touch it. It's
+ * worked out when printing (and shown as the summary box's placeholder), not
+ * stored: writing a summary or rating anything in the section replaces it.
+ * Another section uses its title in lower case, keeping all-caps words (MEP).
+ */
+export function noIssuesSentence(section: Pick<Section, "key" | "title">): string {
+  const words = SECTION_ADJECTIVES[section.key]
+    || section.title.split(/\s+/).map((w) => (/^[A-Z0-9&]{2,}$/.test(w) ? w : w.toLowerCase())).join(" ");
+  return `No ${words} issues were observed or reported.`;
+}
+
 export const suggestedItems = (a: Assessment): SectionAndItem[] =>
   a.sections.flatMap((section) => visibleItems(section).filter((i) => i.suggested).map((item) => ({ section, item })));
 
