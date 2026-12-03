@@ -17,7 +17,7 @@
     "check": "tsc -b packages/core apps/server && tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:v1-server": "npm run build && node --test tests/v1-server/tests/server.test.mjs",
+    "test:v1-server": "npm run build && node --test tests/v1-server/tests/server.test.mjs tests/v1-server/tests/walkthrough.test.mjs",
     "test:e2e": "npm run build && playwright test",
     "test:all": "npm run lint && npm run check && npm test && npm run test:v1-server && npm run test:e2e",
     "dev:server": "tsx watch --disable-warning=ExperimentalWarning --conditions=source apps/server/src/main.ts"

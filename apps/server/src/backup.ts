@@ -20,7 +20,7 @@ import { createReadStream, existsSync } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
 import { once } from "node:events";
 import express, { type Request, type Response, type Router } from "express";
-import { APP_NAME, documentSchema, migrateAssessment } from "@crb/core";
+import { APP_NAME, V1_SCHEMA_VERSION, documentSchema, migrateAssessment } from "@crb/core";
 import { now, transaction } from "./db.js";
 import { HttpError, handle } from "./http.js";
 import type { IssuedReports } from "./issue.js";
@@ -31,7 +31,7 @@ import { TarError, readTar, tarEnd, tarHeader, tarPadding } from "./tar.js";
 export const BACKUP_FORMAT = "cecils-report-builder-backup";
 export const BACKUP_VERSION = 1;
 /** The report shape v1's screens read and write. Imported reports are brought up to it, never past it. */
-export const V1_REPORT_SCHEMA = 6;
+export const V1_REPORT_SCHEMA = V1_SCHEMA_VERSION;
 const JSON_IMPORT_LIMIT = 200 * MB;
 const MANIFEST_LIMIT = 512 * MB;
 
@@ -95,19 +95,25 @@ export function readBackup(raw: unknown): Backup {
 }
 
 /**
- * A report as v1's screens can open it: older shapes are brought up to
- * schema 6 with the same steps v1's page runs. Returns null (with the
- * reason) for something that isn't a report v1 can handle.
+ * A report as v1's screens can open it. From v1's backup file, older shapes
+ * are brought up to v1's schema (7) with the same steps v1's page runs. From
+ * v2's own backup, a report comes back exactly as it was saved (v1's page
+ * saved it, so it opens it; one saved before schema 7 is upgraded on screen,
+ * as every such report is), so a backup and restore gives back the same copy.
+ * Returns the reason instead for something that isn't a report v1 can handle.
  */
-export function importableReport(doc: Json): { doc: Json } | { problem: string } {
+export function importableReport(doc: Json, { upgrade = true }: { upgrade?: boolean } = {}): { doc: Json } | { problem: string } {
   if (!isObject(doc) || !isId(doc.id)) return { problem: "a report without a valid id was left out" };
   if (doc.kind !== undefined && doc.kind !== "assessment") return { problem: `"${doc.id}" isn't a report and was left out` };
   const schema = documentSchema(doc);
   if (schema > V1_REPORT_SCHEMA) return { problem: `"${doc.propertyName || doc.id}" was saved by a newer version and was left out` };
   const copy = structuredClone(doc);
   copy.kind ??= "assessment";
-  return { doc: schema < V1_REPORT_SCHEMA ? migrateAssessment(copy, { to: V1_REPORT_SCHEMA }) : copy };
+  return { doc: upgrade && schema < V1_REPORT_SCHEMA ? migrateAssessment(copy, { to: V1_REPORT_SCHEMA }) : copy };
 }
+
+/** v1's backup file is read into a Backup with appVersion "v1" (fromV1Backup). */
+const isV1File = (backup: Backup): boolean => backup.appVersion === "v1";
 
 /* ---------- Making a backup ---------- */
 
@@ -177,9 +183,10 @@ export function importBackup(backup: Backup, storage: Storage, issued: IssuedRep
     files: { added: 0, alreadyHere: 0 }, settings: "none", missingPhotos: 0, problems: [],
   };
   const db = storage.db;
+  const upgrade = isV1File(backup);
   transaction(db, () => {
     const addReport = (raw: Json, deletedAt: string | null) => {
-      const result = importableReport(raw);
+      const result = importableReport(raw, { upgrade });
       if ("problem" in result) return summary.problems.push(result.problem);
       const doc = result.doc;
       if (storage.hasAssessment(doc.id)) return summary.reports.alreadyHere++;
@@ -216,7 +223,7 @@ export function importBackup(backup: Backup, storage: Storage, issued: IssuedRep
     };
     for (const entry of backup.issued) addIssued(entry);
     for (const raw of backup.assessments) {
-      const result = importableReport(raw);
+      const result = importableReport(raw, { upgrade });
       if ("problem" in result || result.doc.status !== "issued") continue;
       const doc = result.doc;
       const revision = Number.isInteger(doc.revision) ? doc.revision : 0;

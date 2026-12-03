@@ -38,7 +38,7 @@ export async function signIn(request: APIRequestContext): Promise<void> {
   if (!response.ok()) throw new Error(`Couldn't sign in: ${response.status()}`);
 }
 
-/** The schema 6 report v1 saves (tests/fixtures), as a fresh report. */
+/** The schema 6 report v1 saved before Dec 3, 2026 (tests/fixtures), as a fresh report. */
 export function v1Report(propertyName: string): any {
   const id = `a${Math.random().toString(36).slice(2, 12)}`;
   return { ...fixture("v1/documents/assessment-schema-6.json"), id, propertyName, status: "draft", revision: 0, history: [] };

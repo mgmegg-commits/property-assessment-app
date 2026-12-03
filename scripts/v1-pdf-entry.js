@@ -10,12 +10,18 @@
 import { store } from "./js/store/store.js";
 import { buildReportPdf } from "./js/export/pdf.js";
 import { defaultSettings } from "./js/state.js";
+import { migrateAssessment } from "./js/model/assessment.js";
+import { deepClone } from "./js/util/ids.js";
 
 window.crbV1Pdf = {
-  /** Returns { blob, pages }. Settings are filled in with v1's defaults, as v1's page does. */
+  /**
+   * Returns { blob, pages }. Settings are filled in with v1's defaults, and a
+   * report saved in an older shape is upgraded in memory first, as v1's page
+   * does before it prints (a frozen copy itself is never changed).
+   */
   async build(assessment, savedSettings, onProgress = () => {}) {
     if (!store.backend) await store.init();
     const settings = { ...defaultSettings(), ...(savedSettings || {}) };
-    return buildReportPdf(assessment, settings, { includeAppendix: true, onProgress });
+    return buildReportPdf(migrateAssessment(deepClone(assessment)), settings, { includeAppendix: true, onProgress });
   },
 };

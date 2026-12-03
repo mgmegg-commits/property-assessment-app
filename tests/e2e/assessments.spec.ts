@@ -24,7 +24,7 @@ test("make an assessment, edit its details, and find it in the list", async ({ p
   await weather.fill("Clear, 61°F");
   await expect(page.locator("#savestate")).toHaveText("Saved", { timeout: 15_000 });
   const saved = await (await page.request.get(`/api/assessments/${id}`)).json();
-  expect(saved).toMatchObject({ propertyName: name, clientName: "Test Client LLC", weather: "Clear, 61°F", schema: 6, status: "draft" });
+  expect(saved).toMatchObject({ propertyName: name, clientName: "Test Client LLC", weather: "Clear, 61°F", schema: 7, status: "draft" });
 
   await page.goto("/");
   const card = page.locator(`[data-act="openAssessment"][data-id="${id}"]`);

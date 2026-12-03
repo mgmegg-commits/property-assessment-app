@@ -1,6 +1,6 @@
 /**
  * The server's Claude call: the drafting prompt in, structured findings out.
- * Ported from v1 server/claude.js at 03104a2. The API key is read by the SDK
+ * Ported from v1 server/claude.js at caaa513. The API key is read by the SDK
  * from ANTHROPIC_API_KEY, on the server only.
  */
 import Anthropic from "@anthropic-ai/sdk";
@@ -35,6 +35,7 @@ export const DraftSchema = z.object({
     sectionId: z.string(),
     summary: z.string(),
   })),
+  excludePhotos: z.array(z.string()).describe("Labels (P1, P2…) of photos his notes say to leave out of the report; usually empty."),
 });
 
 export const SpellingSchema = z.object({

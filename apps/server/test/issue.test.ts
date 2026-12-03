@@ -71,6 +71,23 @@ describe("issuing a revision", () => {
     expect(reportContent({ b: 1, a: { d: 1, c: 2 } })).toBe(reportContent({ a: { c: 2, d: 1 }, b: 1 }));
   });
 
+  it("a report issued before schema 7, sent back as v1's page upgrades it on opening, isn't a change; it stays locked", async () => {
+    const walkthrough = { walkId: "w1", source: "voice memo", fileName: "Walk.m4a", startedAt: 1793700100000, durationMs: 15000, photoCount: 1 };
+    const report = await draft({ walkthrough });
+    const issued = issuedVersion(report);
+    expect(issued.schema).toBe(6);
+    await app.call("PUT", `/api/assessments/${report.id}`, issued);
+    // v1's page (schema 7) opens it: one recording, empty notes, its walk photo in recording 1.
+    const opened = structuredClone(issued);
+    Object.assign(opened, { schema: 7, walkthrough: { ...walkthrough, recordings: [{ index: 1, fileName: "Walk.m4a", startedAt: 1793700100000, durationMs: 15000, offsetS: 0 }], notes: "" } });
+    for (const photo of opened.photos) if (photo.walkId && photo.offsetMs != null) photo.recording = 1;
+    expect((await app.call("PUT", `/api/assessments/${report.id}`, opened)).status).toBe(200);
+    // Still locked against real changes, and the frozen copy is untouched.
+    expect((await app.call("PUT", `/api/assessments/${report.id}`, { ...opened, walkthrough: { ...opened.walkthrough, notes: "Changed" } })).status).toBe(409);
+    expect((await app.call("PUT", `/api/assessments/${report.id}`, { ...issued, weather: "Rain" })).status).toBe(409);
+    expect((await app.call("GET", `/api/issued/${report.id}/0`)).json.doc).toEqual(issued);
+  });
+
   it("starting a revision unlocks the report; issuing it adds revision 1 and leaves revision 0 as it was", async () => {
     const report = await draft();
     const rev0 = issuedVersion(report);

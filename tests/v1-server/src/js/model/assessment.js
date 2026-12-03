@@ -20,8 +20,9 @@ import { TEMPLATES, buildSections, PRIORITY_ORDER, PRIORITY_CONVERSION, priority
 import { sectionsFromList } from "./sections.js";
 import { uid, deepClone, SESSION_ID } from "../util/ids.js";
 import { todayIso } from "../util/format.js";
+import { recordingsOf } from "../walkthrough/recordings.js";
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /** `standardList` is the list new reports start from (model/sections.js standardList); the template's by default. */
 export function newAssessment({ templateKey, date, propertyName, clientName, preparedBy, copyFrom, standardList, priorityScheme: scheme = "hml" }) {
@@ -98,6 +99,13 @@ export function migrateAssessment(a) {
   // action list order is saved (earlier reports were always sorted by priority).
   a.actionOrder ??= "priority";
   for (const photo of a.photos || []) photo.alsoIn ??= [];
+  // Schema 7: a walk-through can have several recordings, and notes for the draft;
+  // each walk photo knows which recording it was taken during (one before this).
+  if (a.walkthrough) {
+    a.walkthrough.recordings ??= recordingsOf(a.walkthrough);
+    a.walkthrough.notes ??= "";
+  }
+  for (const photo of a.photos || []) if (photo.walkId && photo.offsetMs != null) photo.recording ??= 1;
   a.schema = SCHEMA_VERSION;
   return a;
 }

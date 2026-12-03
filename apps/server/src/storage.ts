@@ -1,7 +1,7 @@
 /**
  * v1's storage (v1 server/storage.js), in SQLite, with files on disk.
  *
- *   report          v1's reports, exactly as v1's page sends them (schema 6)
+ *   report          v1's reports, exactly as v1's page sends them (schema 7 since v1 caaa513; older ones as they were saved)
  *   setting         Branding & settings, one document
  *   doc             transcripts, training examples, versions, version indexes
  *   file            photos, logos and issued PDFs; the bytes are DATA_DIR/files/<id>

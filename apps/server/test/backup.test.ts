@@ -1,6 +1,6 @@
 /**
  * Backup and import: v1's backup file imports (older reports brought up to
- * v1's schema 6), v2's full backup holds everything including every photo,
+ * v1's schema 7), v2's full backup holds everything including every photo,
  * and importing it into an empty copy gives back the same copy. Importing
  * only adds, so doing it twice changes nothing.
  */
@@ -50,7 +50,7 @@ describe("sign-in", () => {
 });
 
 describe("importing v1's backup file", () => {
-  it("adds its reports, settings and a frozen copy of its issued report, bringing older reports up to v1's schema 6", async () => {
+  it("adds its reports, settings and a frozen copy of its issued report, bringing older reports up to v1's schema 7", async () => {
     const own = await startTestApp();
     await own.signIn();
     const v1 = fixture("v1/backup.json");
@@ -62,20 +62,33 @@ describe("importing v1's backup file", () => {
 
     const list = (await own.call("GET", "/api/assessments")).json.assessments;
     expect(list.map((a: any) => a.id).sort()).toEqual(["a-backup-issued", "a-fixture-schema-6", "av1fixture01"]);
-    expect(list.every((a: any) => a.schema === 6 && a.kind === "assessment")).toBe(true);
-    expect((await own.call("GET", "/api/assessments/a-fixture-schema-6")).json).toEqual(v1.assessments[0]);
+    expect(list.every((a: any) => a.schema === 7 && a.kind === "assessment")).toBe(true);
+    // Brought up with v1's own step: the walk photo belongs to recording 1; nothing else changes.
+    const upgraded = (await own.call("GET", "/api/assessments/a-fixture-schema-6")).json;
+    expect(upgraded.photos.find((p: any) => p.id === "p6").recording).toBe(1);
+    expect(upgraded).toEqual({ ...v1.assessments[0], schema: 7, photos: v1.assessments[0].photos.map((p: any) => (p.walkId ? { ...p, recording: 1 } : p)) });
     const old = (await own.call("GET", "/api/assessments/av1fixture01")).json;
     expect(old.propertyName).toBe("First-version draft");
     expect(old.sections.flatMap((s: any) => s.items.flatMap((i: any) => i.findings ?? [])).length).toBeGreaterThan(0);
     expect((await own.call("GET", "/api/settings")).json).toEqual(v1.settings);
     const frozen = (await own.call("GET", "/api/issued/a-backup-issued/1")).json;
     expect(frozen).toMatchObject({ revision: 1, issuedAt: "2026-10-14T16:00:00.000Z", pdf: false });
-    expect(frozen.doc).toEqual(v1.assessments[2]);
+    expect(frozen.doc).toEqual({ ...v1.assessments[2], schema: 7, photos: v1.assessments[2].photos.map((p: any) => (p.walkId ? { ...p, recording: 1 } : p)) });
     // The imported issued report is locked like any other.
     expect((await own.call("PUT", "/api/assessments/a-backup-issued", { ...v1.assessments[2], weather: "x" })).status).toBe(409);
 
     const again = await own.call("POST", "/api/import", v1);
     expect(again.json).toMatchObject({ reports: { added: 0, alreadyHere: 3 }, issued: { added: 0 }, settings: "kept" });
+    await own.close();
+  });
+
+  it("takes a report v1 saved with several recordings and notes (schema 7) exactly as it is", async () => {
+    const own = await startTestApp();
+    await own.signIn();
+    const report = fixture("v1/documents/assessment-schema-7.json");
+    const response = await own.call("POST", "/api/import", { app: "Cecil's Report Builder", exportedAt: "2026-12-03T12:00:00Z", settings: null, assessments: [report] });
+    expect(response.json).toMatchObject({ reports: { added: 1 }, problems: [] });
+    expect((await own.call("GET", `/api/assessments/${report.id}`)).json).toEqual(report);
     await own.close();
   });
 
@@ -87,7 +100,7 @@ describe("importing v1's backup file", () => {
     }
     expect((await app.call("POST", "/api/import", "hello", { "content-type": "text/plain" })).json.error).toMatch(/Choose a backup file/);
     expect((await app.call("POST", "/api/import", { format: BACKUP_FORMAT, backupVersion: BACKUP_VERSION + 1 })).json.error).toMatch(/newer version/);
-    const newer = { ...fixture("v2/assessment-schema-7.json"), id: "from-the-future" };
+    const newer = { ...fixture("v2/assessment-schema-7.json"), id: "from-the-future", schema: 8 };
     const mixed = await app.call("POST", "/api/import", { app: "Cecil's Report Builder", assessments: [newer, { id: "bad id" }, { id: "x1", kind: "photo" }] });
     expect(mixed.status).toBe(200);
     expect(mixed.json.reports.added).toBe(0);
@@ -167,6 +180,8 @@ describe("the v2 backup", () => {
     expect((await target.call("GET", "/api/issued/full-issued/0/pdf")).body.equals(PDF)).toBe(true);
     // The deleted report came back deleted, and the issued one locked.
     expect((await target.call("GET", "/api/assessments/full-deleted")).status).toBe(404);
+    // v2's own backup restores reports exactly as saved: one saved before schema 7 isn't upgraded.
+    expect((await target.call("GET", "/api/assessments/a-fixture-schema-6")).json.schema).toBe(6);
     const issued = (await target.call("GET", "/api/assessments/full-issued")).json;
     expect((await target.call("PUT", "/api/assessments/full-issued", { ...issued, weather: "x" })).status).toBe(409);
 
