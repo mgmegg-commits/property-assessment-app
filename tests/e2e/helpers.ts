@@ -9,10 +9,12 @@ export const PASSWORD = "e2e-password";
 /* eslint-disable @typescript-eslint/no-explicit-any -- fixture reports are plain JSON */
 const fixture = (name: string): any => JSON.parse(readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8"));
 
-/** The PDF libraries v1 loads from cdnjs (v1 src/js/config.js), answered from the same versions in node_modules. */
+/** Libraries v1 loads from CDNs (v1 src/js/config.js), answered from the same versions in node_modules. */
 const LOCAL_LIBRARIES: Record<string, string> = {
   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js": "../../node_modules/jspdf/dist/jspdf.umd.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js": "../../node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.min.js",
+  // v1 reads each photo's camera time with exifr (v1 src/js/config.js), for the walk-through upload.
+  "https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js": "../../node_modules/exifr/dist/full.umd.js",
 };
 
 /**
