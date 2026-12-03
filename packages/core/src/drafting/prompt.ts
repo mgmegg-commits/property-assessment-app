@@ -11,7 +11,7 @@
  */
 import { itemRef } from "../model/assessment.js";
 import { RATINGS } from "../model/templates.js";
-import type { Assessment, Phrase } from "../model/types.js";
+import type { Assessment, Phrase, Photo } from "../model/types.js";
 import type { TrainingExample } from "./training.js";
 import { recordingCount, recordingOf } from "../walkthrough/recordings.js";
 
@@ -85,6 +85,50 @@ export function transcriptLines(segments: PromptSegment[]): string {
   return lines.join("\n");
 }
 
+/** What the prompt reads of the report: its list, and for notes, the walk-through and its photos. */
+export type PromptReport = Pick<Assessment, "sections" | "propertyName" | "useType"> & Partial<Pick<Assessment, "walkthrough" | "photos">>;
+
+/**
+ * The walk's photos, labelled P1, P2… in the order taken, with the remark each
+ * was taken during (or after). v1's page labels them the same way when it
+ * applies the draft (v1 src/js/drafting/prompt.js walkPhotoLabels), so the
+ * labels Claude returns name the same photos. Photos taken outside every
+ * recording (overview photos) aren't listed.
+ */
+export function walkPhotoLabels(assessment: Pick<PromptReport, "walkthrough" | "photos">): { label: string; photo: Photo }[] {
+  const walkId = assessment.walkthrough?.walkId;
+  if (!walkId) return [];
+  return (assessment.photos || [])
+    .filter((p) => p.walkId === walkId && p.offsetMs != null)
+    .sort((x, y) => x.offsetMs! - y.offsetMs! || String(x.id).localeCompare(String(y.id)))
+    .map((photo, i) => ({ label: `P${i + 1}`, photo }));
+}
+
+function photoLines(assessment: PromptReport, segments: PromptSegment[]): string {
+  return walkPhotoLabels(assessment).map(({ label, photo }) => {
+    const t = photo.offsetMs! / 1000;
+    const own = segments.filter((s) => recordingOf(s) === (photo.recording || 1));
+    const during = own.find((s) => s.start <= t && t <= s.end);
+    const before = during || own.filter((s) => s.end <= t).at(-1);
+    const where = during ? `during ${during.id}` : before ? `after ${before.id}` : "before anything was said";
+    return `[${label} ${clock(t)}, ${where}]`;
+  }).join("\n");
+}
+
+/** Cecil's own notes for this walk-through, and the photos they may be about. Nothing without notes. */
+function notesBlock(assessment: PromptReport, segments: PromptSegment[]): string {
+  const notes = assessment.walkthrough?.notes?.trim();
+  if (!notes) return "";
+  const photos = photoLines(assessment, segments);
+  return `Cecil's notes for this walk-through. Follow them:
+<notes>
+${notes}
+</notes>${photos ? `
+
+The walk-through's photos, with when each was taken. You can't see the photos. Only when his notes say to leave certain photos out of the report, and the transcript makes clear which photos those are (for example, he reads out a room number as he photographs it), list their labels in excludePhotos; otherwise leave excludePhotos empty.
+${photos}` : ""}`;
+}
+
 const EXAMPLE_TRANSCRIPT_CHARS = 12000;
 
 function formatExample(example: TrainingExample, n: number): string {
@@ -110,7 +154,8 @@ ${JSON.stringify(example.summaries, null, 1)}
 const OUTPUT_FORMAT = `Answer with JSON only, no other text, in exactly this shape:
 {"issues": [{"sectionId": "env", "subsectionId": "env.roof", "newSubsectionName": "", "title": "...", "description": "...", "location": "...", "recommendation": "...", "priority": "High" | "Medium" | "Low", "sourceSegmentIds": ["s1"]}],
  "subsections": [{"sectionId": "env", "subsectionId": "env.roof", "newSubsectionName": "", "rating": "G" | "F" | "P" | "NA", "note": "...", "sourceSegmentIds": ["s1"]}],
- "sections": [{"sectionId": "env", "summary": "..."}]}`;
+ "sections": [{"sectionId": "env", "summary": "..."}],
+ "excludePhotos": ["P3"]}`;
 
 function examplesBlock(examples: TrainingExample[]): string {
   if (!examples.length) return "";
@@ -141,13 +186,14 @@ function transcriptKey(segments: PromptSegment[]): string {
 }
 
 /** The whole prompt for one draft. */
-export function buildDraftPrompt(assessment: Pick<Assessment, "sections" | "propertyName" | "useType">, segments: PromptSegment[], examples: TrainingExample[] = [], phrases: Pick<Phrase, "title" | "text">[] = []): string {
+export function buildDraftPrompt(assessment: PromptReport, segments: PromptSegment[], examples: TrainingExample[] = [], phrases: Pick<Phrase, "title" | "text">[] = []): string {
   return [
     DRAFTING_RULES,
     phrasesBlock(phrases),
     examplesBlock(examples),
     `Property: ${assessment.propertyName || "Unnamed property"}${assessment.useType ? ` (${assessment.useType})` : ""}`,
     `This report's sections and subsections (use these ids):\n${templateOutline(assessment)}`,
+    notesBlock(assessment, segments),
     `Walk-through transcript (${transcriptKey(segments)}):\n${transcriptLines(segments)}`,
     OUTPUT_FORMAT,
   ].filter(Boolean).join("\n\n");

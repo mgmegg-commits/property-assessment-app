@@ -58,3 +58,30 @@ describe("a walk-through with two voice memos", () => {
     expect(prompt).not.toMatch(/Recording 1|several recordings/);
   });
 });
+
+describe("notes for the draft", () => {
+  it("go to Claude with the photos labelled; the answer's schema has excludePhotos; only listed photos come back", async () => {
+    const report = { ...fixture("v1/documents/assessment-schema-7.json"), id: "with-notes" };
+    claudeSays.answer = { issues: [], subsections: [], sections: [], excludePhotos: ["P2", "P7", "lunch"] };
+    const { job, prompt, request } = await draft(report, fixture("v1/documents/transcript-two-recordings.json"));
+    expect(prompt).toContain("Cecil's notes for this walk-through. Follow them:\n<notes>\nLeave photos of room numbers out of the report, those are only for reference.\n</notes>");
+    expect(prompt).toContain("[P1 0:06, during s2]\n[P2 2:00:21, during s3]");
+    expect(Object.keys(request.output_config.format.schema.properties).sort()).toEqual(["excludePhotos", "issues", "sections", "subsections"]);
+    expect(job.status).toBe("done");
+    expect(job.draft.excludePhotos).toEqual(["P2"]);
+  });
+
+  it("a re-draft uses the notes as they are now; without notes, nothing is left out", async () => {
+    const report = { ...fixture("v1/documents/assessment-schema-7.json"), id: "notes-changed" };
+    claudeSays.answer = { issues: [], subsections: [], sections: [], excludePhotos: ["P1"] };
+    await draft(report, fixture("v1/documents/transcript-two-recordings.json"));
+    // Cecil changes the notes on the Findings tab; v1's page saves, then asks again.
+    const changed = { ...report, walkthrough: { ...report.walkthrough, notes: "Call the parking lot \"surface parking\"." } };
+    const again = await draft(changed, fixture("v1/documents/transcript-two-recordings.json"));
+    expect(again.prompt).toContain("<notes>\nCall the parking lot \"surface parking\".\n</notes>");
+    expect(again.prompt).not.toContain("room numbers");
+    const cleared = await draft({ ...report, walkthrough: { ...report.walkthrough, notes: "" } }, fixture("v1/documents/transcript-two-recordings.json"));
+    expect(cleared.prompt).not.toMatch(/<notes>|\[P1 /);
+    expect(cleared.job.draft.excludePhotos).toEqual([]);
+  });
+});

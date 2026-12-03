@@ -1,13 +1,13 @@
 /**
- * Walk-throughs with several voice memos (a break for lunch), as the server's
- * drafting prompt shows them. Combining the memos and matching photos happen
+ * Walk-throughs with several voice memos (a break for lunch), and Cecil's
+ * notes for the draft, as the server's drafting prompt shows them. Combining the memos and matching photos happen
  * in v1's page; v1's own tests for those run on the pinned v1 code in
  * tests/v1-server/tests/walkthrough.test.mjs (npm run test:v1-server).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "vitest";
-import { buildDraftPrompt, clock, newAssessment, recordingCount, recordingOf, transcriptLines, type PromptSegment } from "@crb/core";
+import { buildDraftPrompt, clock, newAssessment, readDraft, recordingCount, recordingOf, transcriptLines, walkPhotoLabels, type Assessment, type PromptSegment } from "@crb/core";
 
 const FIXTURES = new URL("../../../tests/fixtures/", import.meta.url);
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, FIXTURES), "utf8"));
@@ -64,5 +64,53 @@ describe("the transcript in the prompt", () => {
     const t = read("v1/documents/transcript-two-recordings.json");
     assert.match(transcriptLines(t.segments), /--- Recording 2 starts ---\n\[s3 2:00:20-2:00:24\] Back from lunch\. This is room 214\./);
     assert.deepEqual(read("v1/documents/transcript.json").segments.map(recordingOf), [1, 1, 1]);
+  });
+});
+
+/** The schema 7 fixture: two recordings, notes, a walk photo in each recording and one taken at lunch. */
+const twoMemoReport = (notes?: string): Assessment => {
+  const a = read("v1/documents/assessment-schema-7.json") as Assessment;
+  if (notes !== undefined) a.walkthrough!.notes = notes;
+  return a;
+};
+const twoMemoSegments = (): PromptSegment[] => read("v1/documents/transcript-two-recordings.json").segments;
+
+describe("notes for the draft", () => {
+  test("go in the prompt as instructions, with the walk's photos labelled in the order taken", () => {
+    const prompt = buildDraftPrompt(twoMemoReport(), twoMemoSegments());
+    assert.match(prompt, /Cecil's notes for this walk-through\. Follow them:\n<notes>\nLeave photos of room numbers out of the report, those are only for reference\.\n<\/notes>/);
+    assert.match(prompt, /You can't see the photos\. Only when his notes say to leave certain photos out of the report, and the transcript makes clear which photos those are/);
+    assert.match(prompt, /otherwise leave excludePhotos empty\.\n\[P1 0:06, during s2\]\n\[P2 2:00:21, during s3\]\n\nWalk-through transcript/, "P1, P2 with when each was taken and its remark; the lunch photo isn't listed");
+    assert.match(prompt, /"excludePhotos": \["P3"\]\}$/, "the answer format asks for them");
+    // The notes come after the report's list and before the transcript.
+    assert.ok(prompt.indexOf("This report's sections") < prompt.indexOf("<notes>") && prompt.indexOf("<notes>") < prompt.indexOf("Walk-through transcript ("));
+  });
+
+  test("the labels are the ones v1's page uses: walk photos with a time, in the order taken", () => {
+    assert.deepEqual(walkPhotoLabels(twoMemoReport()).map(({ label, photo }) => [label, photo.id]), [["P1", "p6"], ["P2", "p7"]]);
+    assert.deepEqual(walkPhotoLabels({ photos: [] }), [], "no walk-through, no labels");
+  });
+
+  test("a photo is described by its own recording's remarks: after lunch, before he spoke, it's before anything was said", () => {
+    const a = twoMemoReport();
+    const early = { ...a.photos.find((p) => p.id === "p7")!, id: "p9", offsetMs: 7205 * 1000 }; // recording 2 started at 2:00:00; first remark 2:00:20
+    a.photos.push(early);
+    const prompt = buildDraftPrompt(a, twoMemoSegments());
+    assert.match(prompt, /\[P2 2:00:05, before anything was said\]/, "not after s2, the last remark before lunch");
+    assert.match(prompt, /\[P3 2:00:21, during s3\]/);
+  });
+
+  test("no notes, no notes block and no photo list", () => {
+    for (const notes of ["", "   "]) {
+      const prompt = buildDraftPrompt(twoMemoReport(notes), twoMemoSegments());
+      assert.doesNotMatch(prompt, /<notes>|notes for this walk-through|\[P1 /);
+    }
+    assert.doesNotMatch(buildDraftPrompt(newAssessment({ templateKey: "healthcare" }), ONE), /<notes>|\[P1 /, "nor without a walk-through");
+  });
+
+  test("Claude's excludePhotos: only labels like P2, once each", () => {
+    const draft = readDraft({ issues: [], subsections: [], sections: [], excludePhotos: ["P2", "P9", "nonsense", "P2", 3, "p1"] }, twoMemoSegments());
+    assert.deepEqual(draft.excludePhotos, ["P2", "P9"]);
+    assert.deepEqual(readDraft({ issues: [] }, []).excludePhotos, [], "an answer without it leaves nothing out");
   });
 });

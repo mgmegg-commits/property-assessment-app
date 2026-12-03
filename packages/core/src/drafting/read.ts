@@ -1,6 +1,6 @@
 /**
  * Checking Claude's draft before it's used. Ported from v1
- * src/js/drafting/claudeDraft.js (readIssues, readDraft) at 03104a2; the parts
+ * src/js/drafting/claudeDraft.js (readIssues, readDraft) at caaa513; the parts
  * that ask Claude from the claude.ai page stay in v1. The server asks Claude
  * (apps/server/src/claude.ts) and returns readDraft's result to v1's page,
  * which applies it.
@@ -50,6 +50,8 @@ export interface Draft {
   issues: DraftIssue[];
   subsections: DraftSubsection[];
   sections: { sectionId: string; summary: string }[];
+  /** Labels (P1, P2…) of photos Cecil's notes say to leave out of the report. */
+  excludePhotos: string[];
 }
 
 /** Keeps well-formed issues, and only segment ids the transcript has. */
@@ -72,7 +74,8 @@ export function readIssues(answer: any, segments: { id: string }[]): DraftIssue[
 
 /**
  * The whole draft, checked: { issues, subsections (rating and note for each one
- * discussed), sections (summaries) }. Unknown ratings are dropped.
+ * discussed), sections (summaries), excludePhotos (photo labels) }. Unknown
+ * ratings, and labels that aren't P1, P2…, are dropped.
  */
 export function readDraft(answer: any, segments: { id: string }[]): Draft {
   const known = new Set(segments.map((s) => s.id));
@@ -87,7 +90,8 @@ export function readDraft(answer: any, segments: { id: string }[]): Draft {
   const sections = (Array.isArray(answer?.sections) ? answer.sections as any[] : [])
     .map((entry) => ({ sectionId: asText(entry?.sectionId), summary: asText(entry?.summary) }))
     .filter((entry) => entry.sectionId && entry.summary);
-  return { issues: readIssues(answer, segments), subsections, sections };
+  const excludePhotos = [...new Set((Array.isArray(answer?.excludePhotos) ? answer.excludePhotos as unknown[] : []).filter((x): x is string => typeof x === "string" && /^P\d+$/.test(x)))];
+  return { issues: readIssues(answer, segments), subsections, sections, excludePhotos };
 }
 
 /* eslint-enable @typescript-eslint/no-explicit-any */

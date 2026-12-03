@@ -2,13 +2,17 @@
  * Drafting jobs. v1's page saves the report and its transcript, then asks for
  * a draft; the server builds the prompt (packages/core), asks Claude, checks
  * the answer, and hands the draft back: findings, subsection ratings and notes,
- * and section summaries. v1's page then places the photos and applies it.
- * Ported from v1 server/drafting.js at 03104a2, with jobs in SQLite.
+ * section summaries, and the photos Cecil's notes for the draft leave out.
+ * v1's page then places the photos and applies it.
+ * Ported from v1 server/drafting.js at caaa513, with jobs in SQLite.
+ *
+ * The prompt is built from the report as saved (v1's page saves before it
+ * asks), so a re-draft uses the notes as they are now.
  *
  * Jobs run in the background because a draft can take a minute or two; the
  * page polls GET /api/jobs/:id.
  */
-import { buildDraftPrompt, buildSpellingPrompt, phraseLibrary, readDraft, recentExamples } from "@crb/core";
+import { buildDraftPrompt, buildSpellingPrompt, phraseLibrary, readDraft, recentExamples, walkPhotoLabels, type Draft } from "@crb/core";
 import type { Config } from "./config.js";
 import { DraftFailed, createClaudeClient, requestDraft, requestSpelling, type ClaudeClient } from "./claude.js";
 import type { Log } from "./log.js";
@@ -61,7 +65,7 @@ export class DraftingService {
       const examples = recentExamples(this.storage.listDocs("training"), { limit: this.config.trainingExamples, excludeAssessmentId: assessment.id });
       const phrases = phraseLibrary(this.storage.getSettings());
       const answer = await requestDraft({ client: this.claudeClient(), model: this.config.draftModel, prompt: buildDraftPrompt(assessment, transcript.segments, examples, phrases) });
-      Object.assign(job, { status: "done", draft: readDraft(answer, transcript.segments), examplesUsed: examples.length, finishedAt: Date.now() });
+      Object.assign(job, { status: "done", draft: photosToLeaveOut(readDraft(answer, transcript.segments), assessment), examplesUsed: examples.length, finishedAt: Date.now() });
     } catch (error) {
       const expected = error instanceof DraftFailed;
       if (!expected) this.log.error("Drafting failed", error);
@@ -69,4 +73,14 @@ export class DraftingService {
     }
     this.storage.saveJob(job);
   }
+}
+
+/**
+ * Only photos the prompt listed can be left out: none without notes (the
+ * prompt lists photos only with notes), and only labels the walk has. v1's
+ * page ignores unknown labels too; this keeps the job's answer honest.
+ */
+export function photosToLeaveOut(draft: Draft, assessment: Json): Draft {
+  const listed = assessment.walkthrough?.notes?.trim() ? new Set(walkPhotoLabels(assessment).map((x) => x.label)) : new Set<string>();
+  return { ...draft, excludePhotos: draft.excludePhotos.filter((label) => listed.has(label)) };
 }
