@@ -1,5 +1,6 @@
 /** Shared steps for the browser tests. The server is tests/e2e/serve.ts (one database for the whole run). */
 import { readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
 import type { APIRequestContext, BrowserContext, Page, TestInfo } from "@playwright/test";
 
 export const USERNAME = "cecil";
@@ -75,4 +76,22 @@ export async function widthOverflow(page: Page): Promise<{ overflow: number; cul
       .map((e) => `<${e.tagName.toLowerCase()} class="${e.getAttribute("class") ?? ""}" data-act="${e.getAttribute("data-act") ?? ""}"> right=${Math.round(e.getBoundingClientRect().right)} text="${(e.textContent ?? "").trim().slice(0, 30)}"`);
     return { overflow: document.documentElement.scrollWidth - window.innerWidth, culprits };
   });
+}
+
+/**
+ * The text a PDF shows, roughly in order: v1's PDF code (jsPDF, standard
+ * fonts) writes each line as a (string) Tj in a compressed content stream.
+ * Enough to check a sentence is printed, without a PDF reader.
+ */
+export function pdfText(pdf: Buffer): string {
+  const lines: string[] = [];
+  const raw = pdf.toString("latin1");
+  for (const match of raw.matchAll(/stream\r?\n/g)) {
+    const start = match.index + match[0].length;
+    const end = raw.indexOf("endstream", start);
+    let content: string;
+    try { content = inflateSync(pdf.subarray(start, end)).toString("latin1"); } catch { continue; }
+    for (const text of content.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)) lines.push(text[1]!.replace(/\\([()\\])/g, "$1"));
+  }
+  return lines.join("\n");
 }

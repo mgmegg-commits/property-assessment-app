@@ -1,13 +1,14 @@
 /**
  * Walk-throughs with several voice memos (a break for lunch), and Cecil's
- * notes for the draft, as the server's drafting prompt shows them. Combining the memos and matching photos happen
+ * notes for the draft, as the server's drafting prompt shows them; and the
+ * line a section nobody talked about prints. Combining the memos and matching photos happen
  * in v1's page; v1's own tests for those run on the pinned v1 code in
  * tests/v1-server/tests/walkthrough.test.mjs (npm run test:v1-server).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "vitest";
-import { buildDraftPrompt, clock, newAssessment, readDraft, recordingCount, recordingOf, transcriptLines, walkPhotoLabels, type Assessment, type PromptSegment } from "@crb/core";
+import { buildDraftPrompt, clock, isSectionNotDiscussed, newAssessment, newFinding, noIssuesSentence, readDraft, recordingCount, recordingOf, transcriptLines, walkPhotoLabels, type Assessment, type PromptSegment } from "@crb/core";
 
 const FIXTURES = new URL("../../../tests/fixtures/", import.meta.url);
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, FIXTURES), "utf8"));
@@ -112,5 +113,40 @@ describe("notes for the draft", () => {
     const draft = readDraft({ issues: [], subsections: [], sections: [], excludePhotos: ["P2", "P9", "nonsense", "P2", 3, "p1"] }, twoMemoSegments());
     assert.deepEqual(draft.excludePhotos, ["P2", "P9"]);
     assert.deepEqual(readDraft({ issues: [] }, []).excludePhotos, [], "an answer without it leaves nothing out");
+  });
+});
+
+describe("every main section is in the report", () => {
+  test("a section nobody talked about says so, in Cecil's words", () => {
+    const a = newAssessment({ templateKey: "healthcare" });
+    const sentence = (key: string) => noIssuesSentence(a.sections.find((s) => s.key === key)!);
+    assert.deepEqual(["env", "str", "int", "mep", "site"].map(sentence), [
+      "No building envelope issues were observed or reported.",
+      "No structural issues were observed or reported.",
+      "No interior issues were observed or reported.",
+      "No MEP issues were observed or reported.",
+      "No site issues were observed or reported.",
+    ]);
+    assert.equal(noIssuesSentence({ key: "x1", title: "Amenities" }), "No amenities issues were observed or reported.");
+    assert.equal(noIssuesSentence({ key: "x2", title: "Pool & Spa" }), "No pool & spa issues were observed or reported.");
+    assert.equal(noIssuesSentence({ key: "x3", title: "HVAC Controls" }), "No HVAC controls issues were observed or reported.", "all-caps words stay");
+  });
+
+  test("it applies only while nothing in the section is rated, noted, found or summarised", () => {
+    const fresh = () => newAssessment({ templateKey: "healthcare" }).sections.find((s) => s.key === "str")!;
+    assert.equal(isSectionNotDiscussed(fresh()), true);
+    const rated = fresh(); rated.items[0]!.rating = "G";
+    const noted = fresh(); noted.items[1]!.notes = "Slab looks sound.";
+    const found = fresh(); found.items[0]!.findings.push(newFinding());
+    const summarised = fresh(); summarised.summary = "The structure is sound.";
+    const blank = fresh(); blank.summary = "   "; blank.items[0]!.notes = " ";
+    assert.deepEqual([rated, noted, found, summarised, blank].map(isSectionNotDiscussed), [false, false, false, false, true]);
+    const compliance = newAssessment({ templateKey: "healthcare" }).sections.find((s) => s.compliance)!;
+    assert.equal(isSectionNotDiscussed(compliance), false, "the Regulatory Compliance checklist isn't affected");
+  });
+
+  test("in the fixture report, Structure and MEP Systems weren't discussed", () => {
+    const a = read("v1/documents/assessment-schema-6.json") as Assessment;
+    assert.deepEqual(a.sections.filter(isSectionNotDiscussed).map((s) => s.key), ["str", "mep"]);
   });
 });
